@@ -1,0 +1,13 @@
+{
+  "entity.claudeinfinite.cyclops_knight": "Caballero Cíclope",
+  "item.claudeinfinite.cyclops_knight_spawn_egg": "Huevo de generación de Caballero Cíclope",
+  "itemGroup.claudeinfinite": "ClaudeInfinite",
+  "subtitles.claudeinfinite.cyclops_knight.roar": "El Caballero Cíclope ruge",
+  "subtitles.claudeinfinite.cyclops_knight.ambient": "El Caballero Cíclope respira",
+  "subtitles.claudeinfinite.cyclops_knight.hurt": "El Caballero Cíclope gruñe",
+  "subtitles.claudeinfinite.cyclops_knight.death": "El Caballero Cíclope cae",
+  "subtitles.claudeinfinite.cyclops_knight.step": "Pasos pesados",
+  "subtitles.claudeinfinite.cyclops_knight.swing": "Mandoble silba",
+  "subtitles.claudeinfinite.cyclops_knight.slam": "El suelo se quiebra",
+  "subtitles.claudeinfinite.cyclops_knight.armor": "Armadura resuena"
+}

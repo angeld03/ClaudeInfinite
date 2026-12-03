@@ -1,0 +1,13 @@
+{
+  "entity.claudeinfinite.cyclops_knight": "Cyclops Knight",
+  "item.claudeinfinite.cyclops_knight_spawn_egg": "Cyclops Knight Spawn Egg",
+  "itemGroup.claudeinfinite": "ClaudeInfinite",
+  "subtitles.claudeinfinite.cyclops_knight.roar": "Cyclops Knight roars",
+  "subtitles.claudeinfinite.cyclops_knight.ambient": "Cyclops Knight breathes",
+  "subtitles.claudeinfinite.cyclops_knight.hurt": "Cyclops Knight grunts",
+  "subtitles.claudeinfinite.cyclops_knight.death": "Cyclops Knight falls",
+  "subtitles.claudeinfinite.cyclops_knight.step": "Heavy footsteps",
+  "subtitles.claudeinfinite.cyclops_knight.swing": "Greatsword swings",
+  "subtitles.claudeinfinite.cyclops_knight.slam": "Ground shatters",
+  "subtitles.claudeinfinite.cyclops_knight.armor": "Armor clanks"
+}

@@ -1,6 +1,8 @@
 package net.angeld03.claudeinfinite;
 
+import net.angeld03.claudeinfinite.registry.ModCreativeTabs;
 import net.angeld03.claudeinfinite.registry.ModEntities;
+import net.angeld03.claudeinfinite.registry.ModItems;
 import net.angeld03.claudeinfinite.registry.ModSounds;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
@@ -16,6 +18,8 @@ public class ClaudeInfinite {
     public ClaudeInfinite(IEventBus modBus) {
         ModSounds.SOUNDS.register(modBus);
         ModEntities.ENTITIES.register(modBus);
+        ModItems.ITEMS.register(modBus);
+        ModCreativeTabs.TABS.register(modBus);
         LOGGER.info("[ClaudeInfinite] Loaded. The Cyclops Knight stirs...");
     }
 }

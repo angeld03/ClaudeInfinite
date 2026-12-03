@@ -1,0 +1,62 @@
+{
+  "entity.cyclops_knight.roar": {
+    "category": "hostile",
+    "subtitle": "subtitles.claudeinfinite.cyclops_knight.roar",
+    "sounds": [
+      { "name": "claudeinfinite:entity/cyclops_knight/roar1", "volume": 1.0, "pitch": 1.0, "attenuation_distance": 48 },
+      { "name": "claudeinfinite:entity/cyclops_knight/roar2", "volume": 1.0, "pitch": 0.95, "attenuation_distance": 48 }
+    ]
+  },
+  "entity.cyclops_knight.ambient": {
+    "category": "hostile",
+    "subtitle": "subtitles.claudeinfinite.cyclops_knight.ambient",
+    "sounds": [
+      { "name": "claudeinfinite:entity/cyclops_knight/ambient1", "volume": 0.8 },
+      { "name": "claudeinfinite:entity/cyclops_knight/ambient2", "volume": 0.8 },
+      { "name": "claudeinfinite:entity/cyclops_knight/ambient3", "volume": 0.8 }
+    ]
+  },
+  "entity.cyclops_knight.hurt": {
+    "category": "hostile",
+    "subtitle": "subtitles.claudeinfinite.cyclops_knight.hurt",
+    "sounds": [
+      { "name": "claudeinfinite:entity/cyclops_knight/hurt1" },
+      { "name": "claudeinfinite:entity/cyclops_knight/hurt2" }
+    ]
+  },
+  "entity.cyclops_knight.death": {
+    "category": "hostile",
+    "subtitle": "subtitles.claudeinfinite.cyclops_knight.death",
+    "sounds": [ { "name": "claudeinfinite:entity/cyclops_knight/death", "attenuation_distance": 48 } ]
+  },
+  "entity.cyclops_knight.step": {
+    "category": "hostile",
+    "subtitle": "subtitles.claudeinfinite.cyclops_knight.step",
+    "sounds": [
+      { "name": "claudeinfinite:entity/cyclops_knight/step1", "volume": 0.9, "pitch": 0.7 },
+      { "name": "claudeinfinite:entity/cyclops_knight/step2", "volume": 0.9, "pitch": 0.65 }
+    ]
+  },
+  "entity.cyclops_knight.swing": {
+    "category": "hostile",
+    "subtitle": "subtitles.claudeinfinite.cyclops_knight.swing",
+    "sounds": [ { "name": "claudeinfinite:entity/cyclops_knight/swing", "pitch": 0.8 } ]
+  },
+  "entity.cyclops_knight.slam": {
+    "category": "hostile",
+    "subtitle": "subtitles.claudeinfinite.cyclops_knight.slam",
+    "sounds": [ { "name": "claudeinfinite:entity/cyclops_knight/slam", "attenuation_distance": 40 } ]
+  },
+  "entity.cyclops_knight.armor": {
+    "category": "hostile",
+    "subtitle": "subtitles.claudeinfinite.cyclops_knight.armor",
+    "sounds": [
+      { "name": "claudeinfinite:entity/cyclops_knight/armor1", "volume": 0.7 },
+      { "name": "claudeinfinite:entity/cyclops_knight/armor2", "volume": 0.7 }
+    ]
+  },
+  "music.cyclops_knight": {
+    "category": "music",
+    "sounds": [ { "name": "claudeinfinite:music/cyclops_knight_theme", "stream": true } ]
+  }
+}
