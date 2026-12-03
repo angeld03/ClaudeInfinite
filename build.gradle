@@ -1,0 +1,53 @@
+plugins {
+    id 'net.neoforged.moddev' version '2.0.143'
+    id 'java'
+}
+
+base {
+    archivesName = mod_id
+    version      = mod_version
+    group        = mod_group_id
+}
+
+java {
+    toolchain { languageVersion = JavaLanguageVersion.of(java_version as int) }
+    withSourcesJar()
+}
+
+neoForge {
+    version = neo_version
+    parchment {
+        // optional – comment out if you don't want mapped parameters
+        // mappingsVersion = '2024.11.17'
+        // minecraftVersion = '1.21.1'
+    }
+    mods {
+        claudeinfinite {
+            sourceSet sourceSets.main
+        }
+    }
+    runs {
+        client {
+            client()
+        }
+        server {
+            server()
+        }
+    }
+}
+
+repositories {
+    maven {
+        name = 'GeckoLib'
+        url  = 'https://dl.cloudsmith.io/public/geckolib3/geckolib/maven/'
+    }
+    mavenCentral()
+}
+
+dependencies {
+    implementation "software.bernie.geckolib:geckolib-neoforge-1.21.1:${geckolib_version}"
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
