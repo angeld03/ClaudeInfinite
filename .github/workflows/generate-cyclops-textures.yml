@@ -1,0 +1,64 @@
+name: Generate Cyclops Knight textures
+
+on:
+  push:
+    branches:
+      - feature/cyclops-knight-boss
+    paths:
+      - 'tools/generate_textures.py'
+      - 'src/main/resources/assets/claudeinfinite/geo/cyclops_knight.geo.json'
+      - '.github/workflows/generate-cyclops-textures.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/cyclops-knight-boss
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Generate 256x256 RGBA textures
+        run: python tools/generate_textures.py --size 256 --seed 20261203
+
+      - name: Validate generated PNGs
+        shell: python
+        run: |
+          import struct
+          from pathlib import Path
+
+          root = Path('src/main/resources/assets/claudeinfinite/textures/entity')
+          names = [
+              'cyclops_knight.png',
+              'cyclops_knight_glowmask.png',
+              'cyclops_knight_enraged.png',
+              'cyclops_knight_enraged_glowmask.png',
+          ]
+          for name in names:
+              data = (root / name).read_bytes()
+              assert data[:8] == b'\x89PNG\r\n\x1a\n', f'{name}: firma PNG inválida'
+              width, height = struct.unpack('>II', data[16:24])
+              assert (width, height) == (256, 256), f'{name}: {width}x{height}'
+              assert len(data) > 1024, f'{name}: sospechosamente pequeño'
+              print(f'{name}: {width}x{height}, {len(data):,} bytes')
+
+      - name: Commit generated assets
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/main/resources/assets/claudeinfinite/textures/entity/*.png
+          if git diff --cached --quiet; then
+            echo "Textures already match the generator."
+          else
+            git commit -m "assets: add generated Cyclops Knight texture set"
+            git push
+          fi
