@@ -11,7 +11,6 @@ import net.minecraft.world.BossEvent;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.goal.*;
@@ -52,6 +51,7 @@ public class CyclopsKnightEntity extends Monster implements GeoEntity {
     public CyclopsKnightEntity(EntityType<? extends Monster> type, Level level) {
         super(type, level);
         this.xpReward = 250;
+        this.setPersistenceRequired();
     }
 
     // ---- Attributes ----
@@ -93,6 +93,9 @@ public class CyclopsKnightEntity extends Monster implements GeoEntity {
         var dmg = this.getAttribute(Attributes.ATTACK_DAMAGE);
         if (spd != null) spd.setBaseValue(0.26 + speedBonus);
         if (dmg != null) dmg.setBaseValue(22.0 + damageBonus);
+        if (to == CyclopsPhase.PHASE_3) {
+            this.bossEvent.setColor(BossEvent.BossBarColor.PURPLE);
+        }
     }
 
     public CyclopsPhase getPhase() { return phase; }
@@ -157,7 +160,7 @@ public class CyclopsKnightEntity extends Monster implements GeoEntity {
     @Override
     public void registerControllers(AnimatableManager.ControllerRegistrar r) {
         r.add(new AnimationController<>(this, "main", 4, state -> {
-            if (this.dead || this.getHealth() < 0.01F)
+            if (this.isDeadOrDying())
                 return state.setAndContinue(DEATH);
             if (state.isMoving())
                 return state.setAndContinue(WALK);
@@ -171,10 +174,16 @@ public class CyclopsKnightEntity extends Monster implements GeoEntity {
 
     @Override public AnimatableInstanceCache getAnimatableInstanceCache() { return cache; }
 
+    // ---- Combat niceties ----
+    @Override
+    public boolean removeWhenFarAway(double distanceToClosestPlayer) {
+        return false; // never despawn the boss
+    }
+
     // ---- Death cleanup ----
     @Override
-    protected void onDeath(DamageSource src) {
-        super.onDeath(src);
+    public void die(DamageSource src) {
+        super.die(src);
         bossEvent.setVisible(false);
     }
 }
