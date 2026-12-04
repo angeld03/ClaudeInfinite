@@ -5,59 +5,43 @@ on:
     branches: [feature/cyclops-knight-boss]
     paths:
       - 'tools/generate_cyclops_assets.py'
+      - 'tools/test_asset_generator.py'
       - '.github/workflows/generate-cyclops-textures.yml'
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: cyclops-assets-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   generate:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           ref: feature/cyclops-knight-boss
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Patch generator validation guard
-        shell: python {0}
-        run: |
-          from pathlib import Path
-          p = Path('tools/generate_cyclops_assets.py')
-          text = p.read_text(encoding='utf-8')
-          text = text.replace('assert required<=set(animations)', 'assert required<=set(animations["animations"])')
-          p.write_text(text, encoding='utf-8')
-      - name: Generate model, animation and 1024px texture set
-        run: python tools/generate_cyclops_assets.py
-      - name: Validate JSON and PNG outputs
-        shell: python {0}
-        run: |
-          import json, struct
-          from pathlib import Path
-          root=Path('src/main/resources/assets/claudeinfinite')
-          geo=json.loads((root/'geo/cyclops_knight.geo.json').read_text())
-          ani=json.loads((root/'animations/cyclops_knight.animation.json').read_text())
-          assert geo['minecraft:geometry'][0]['description']['texture_width']==1024
-          assert len(ani['animations']) >= 8
-          for name in ('cyclops_knight.png','cyclops_knight_glowmask.png','cyclops_knight_enraged.png','cyclops_knight_enraged_glowmask.png'):
-              data=(root/'textures/entity'/name).read_bytes()
-              assert data[:8]==b'\x89PNG\r\n\x1a\n'
-              assert struct.unpack('>II',data[16:24])==(1024,1024)
-              print(name,len(data))
+      - name: Generate and validate model, animations and texture set
+        run: python tools/test_asset_generator.py
       - name: Commit generated assets
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add tools/generate_cyclops_assets.py
           git add src/main/resources/assets/claudeinfinite/geo/cyclops_knight.geo.json
           git add src/main/resources/assets/claudeinfinite/animations/cyclops_knight.animation.json
-          git add src/main/resources/assets/claudeinfinite/textures/entity/*.png
+          git add src/main/resources/assets/claudeinfinite/textures/entity/cyclops_knight*.png
+          git add src/main/resources/assets/claudeinfinite/textures/entity/cyclops_knight*.png.mcmeta
           git add docs/cyclops_knight_asset_report.json
           if git diff --cached --quiet; then
-            echo 'Assets already match generator.'
+            echo 'Assets already match the generator.'
           else
-            git commit -m 'assets(boss): regenerate detailed Cyclops Knight model, animations and textures'
-            git push
+            git commit -m 'assets(boss): regenerate Cyclops Knight visual assets'
+            git push origin HEAD:feature/cyclops-knight-boss
           fi
