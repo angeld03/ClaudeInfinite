@@ -1,39 +1,84 @@
 #!/usr/bin/env python3
-"""Generate the complete Cyclops Knight visual asset set.
+"""Generate the complete Cyclops Knight GeckoLib asset set.
 
-Outputs a deterministic GeckoLib/Bedrock model, animation library and four
-1024px RGBA textures using only the Python standard library. The model uses
-many small, rotated armour plates instead of attempting a 10,000-cube brute
-force mesh, which would be wasteful for Minecraft's entity renderer.
+The boss is still Minecraft/Bedrock geometry, so the renderer ultimately draws
+boxes. The trick is not using fewer boxes: it is using many small rotated plates,
+layered silhouettes, inflated armour shells and high-resolution mathematically
+painted material tiles so the shape reads like a sculpted cyclops knight instead
+of a vanilla block mob.
+
+Outputs:
+- src/main/resources/assets/claudeinfinite/geo/cyclops_knight.geo.json
+- src/main/resources/assets/claudeinfinite/animations/cyclops_knight.animation.json
+- src/main/resources/assets/claudeinfinite/textures/entity/cyclops_knight.png
+- src/main/resources/assets/claudeinfinite/textures/entity/cyclops_knight_glowmask.png
+- src/main/resources/assets/claudeinfinite/textures/entity/cyclops_knight_enraged.png
+- src/main/resources/assets/claudeinfinite/textures/entity/cyclops_knight_enraged_glowmask.png
+- docs/cyclops_knight_asset_report.json
 """
 from __future__ import annotations
 
 import json
 import math
+import random
 import struct
 import zlib
 from pathlib import Path
+from typing import Iterable
 
 ROOT = Path(__file__).resolve().parents[1]
-ASSETS = ROOT / "src/main/resources/assets/claudeinfinite"
-GEO_OUT = ASSETS / "geo/cyclops_knight.geo.json"
-ANIM_OUT = ASSETS / "animations/cyclops_knight.animation.json"
-TEX_OUT = ASSETS / "textures/entity"
+ASSET_ROOT = ROOT / "src/main/resources/assets/claudeinfinite"
+GEO_OUT = ASSET_ROOT / "geo/cyclops_knight.geo.json"
+ANIM_OUT = ASSET_ROOT / "animations/cyclops_knight.animation.json"
+TEX_DIR = ASSET_ROOT / "textures/entity"
 REPORT_OUT = ROOT / "docs/cyclops_knight_asset_report.json"
+
 ATLAS = 1024
 TILE = 256
 
 MATERIALS = {
-    "DARK_STEEL": (0, 0), "STEEL": (1, 0), "BRONZE": (2, 0), "CHAIN": (3, 0),
-    "LEATHER": (0, 1), "CLOTH": (1, 1), "FLESH": (2, 1), "HORN": (3, 1),
-    "BLADE": (0, 2), "EYE": (1, 2), "RUNE": (2, 2), "BLACK": (3, 2),
+    "DARK_STEEL": (0, 0),
+    "STEEL": (1, 0),
+    "BRONZE": (2, 0),
+    "CHAIN": (3, 0),
+    "LEATHER": (0, 1),
+    "CLOTH": (1, 1),
+    "FLESH": (2, 1),
+    "HORN": (3, 1),
+    "BLADE": (0, 2),
+    "EYE": (1, 2),
+    "RUNE": (2, 2),
+    "BLACK": (3, 2),
+    "SHADOW": (0, 3),
+    "SCAR": (1, 3),
+    "BLOOD_RUNE": (2, 3),
+    "EDGE": (3, 3),
+}
+
+PALETTE = {
+    "DARK_STEEL": ((15, 18, 24), (43, 49, 60), (104, 114, 126)),
+    "STEEL": ((48, 57, 68), (122, 135, 148), (215, 224, 232)),
+    "BRONZE": ((70, 43, 19), (178, 112, 42), (255, 197, 93)),
+    "CHAIN": ((28, 31, 36), (72, 79, 88), (144, 153, 162)),
+    "LEATHER": ((36, 20, 13), (96, 54, 31), (171, 105, 58)),
+    "CLOTH": ((42, 5, 9), (103, 14, 22), (190, 33, 42)),
+    "FLESH": ((54, 51, 48), (108, 101, 91), (171, 160, 138)),
+    "HORN": ((46, 36, 26), (156, 132, 91), (235, 218, 168)),
+    "BLADE": ((49, 57, 67), (132, 148, 166), (238, 248, 255)),
+    "EYE": ((94, 25, 2), (255, 96, 12), (255, 225, 80)),
+    "RUNE": ((87, 20, 3), (255, 83, 15), (255, 216, 70)),
+    "BLACK": ((2, 2, 4), (10, 11, 15), (34, 36, 44)),
+    "SHADOW": ((1, 1, 2), (7, 9, 13), (22, 24, 29)),
+    "SCAR": ((42, 12, 8), (138, 43, 25), (240, 139, 82)),
+    "BLOOD_RUNE": ((77, 0, 18), (205, 14, 48), (255, 80, 118)),
+    "EDGE": ((102, 113, 126), (184, 197, 210), (255, 255, 255)),
 }
 
 
-def r3(v):
-    if isinstance(v, (list, tuple)):
-        return [round(float(x), 3) for x in v]
-    return round(float(v), 3)
+def r3(value):
+    if isinstance(value, (list, tuple)):
+        return [round(float(v), 3) for v in value]
+    return round(float(value), 3)
 
 
 def stable_hash(text: str) -> int:
@@ -41,616 +86,763 @@ def stable_hash(text: str) -> int:
 
 
 class ModelBuilder:
-    def __init__(self):
-        self.bones = []
-        self.by_name = {}
+    def __init__(self) -> None:
+        self.bones: list[dict] = []
+        self.by_name: dict[str, dict] = {}
         self.cube_count = 0
 
-    def bone(self, name, parent=None, pivot=(0, 0, 0), rotation=None, mirror=False):
-        b = {"name": name, "pivot": r3(pivot)}
+    def bone(self, name: str, parent: str | None = None, pivot=(0, 0, 0), rotation=None, mirror=False) -> str:
+        bone = {"name": name, "pivot": r3(pivot)}
         if parent:
-            b["parent"] = parent
+            bone["parent"] = parent
         if rotation:
-            b["rotation"] = r3(rotation)
+            bone["rotation"] = r3(rotation)
         if mirror:
-            b["mirror"] = True
-        b["cubes"] = []
-        self.bones.append(b)
-        self.by_name[name] = b
+            bone["mirror"] = True
+        bone["cubes"] = []
+        self.bones.append(bone)
+        self.by_name[name] = bone
         return name
 
-    def cube(self, bone, origin, size, mat="DARK_STEEL", rotation=None, pivot=None,
-             inflate=None, mirror=False):
+    def cube(
+        self,
+        bone: str,
+        origin,
+        size,
+        mat: str = "DARK_STEEL",
+        rotation=None,
+        pivot=None,
+        inflate: float | None = None,
+        mirror: bool = False,
+    ) -> None:
+        if bone not in self.by_name:
+            raise KeyError(f"Unknown bone: {bone}")
         idx = len(self.by_name[bone]["cubes"])
-        tx, ty = MATERIALS[mat]
-        h = stable_hash(f"{bone}:{idx}:{mat}")
-        # Every material owns a 256px tile. Jitter provides local variation while
-        # retaining enough room for the largest box-UV footprint.
-        u = tx * TILE + 12 + (h % 84)
-        v = ty * TILE + 12 + ((h >> 9) % 84)
-        c = {"origin": r3(origin), "size": r3(size), "uv": [u, v]}
+        tile_x, tile_y = MATERIALS[mat]
+        h = stable_hash(f"{bone}:{idx}:{mat}:{origin}:{size}")
+        u = tile_x * TILE + 8 + (h % 156)
+        v = tile_y * TILE + 8 + ((h >> 8) % 156)
+        cube = {"origin": r3(origin), "size": r3(size), "uv": [int(u), int(v)]}
         if rotation:
-            c["rotation"] = r3(rotation)
-            c["pivot"] = r3(pivot if pivot is not None else origin)
-        if inflate is not None and abs(inflate) > 1e-6:
-            c["inflate"] = round(float(inflate), 3)
+            cube["rotation"] = r3(rotation)
+            cube["pivot"] = r3(pivot if pivot is not None else origin)
+        if inflate is not None and abs(inflate) > 0.00001:
+            cube["inflate"] = round(float(inflate), 3)
         if mirror:
-            c["mirror"] = True
-        self.by_name[bone]["cubes"].append(c)
+            cube["mirror"] = True
+        self.by_name[bone]["cubes"].append(cube)
         self.cube_count += 1
 
-    def mirrored_cube(self, left_bone, right_bone, origin, size, **kw):
-        self.cube(left_bone, origin, size, **kw)
+    def mirrored_cube(self, left: str, right: str, origin, size, **kwargs) -> None:
+        self.cube(left, origin, size, **kwargs)
         ox, oy, oz = origin
-        sx, sy, sz = size
-        rot = kw.get("rotation")
-        piv = kw.get("pivot")
-        right_kw = dict(kw)
+        sx, _sy, _sz = size
+        mirrored = dict(kwargs)
+        rot = kwargs.get("rotation")
+        piv = kwargs.get("pivot")
         if rot:
-            right_kw["rotation"] = [rot[0], -rot[1], -rot[2]]
+            mirrored["rotation"] = [rot[0], -rot[1], -rot[2]]
         if piv:
-            right_kw["pivot"] = [-piv[0], piv[1], piv[2]]
-        right_kw["mirror"] = True
-        self.cube(right_bone, [-ox - sx, oy, oz], size, **right_kw)
+            mirrored["pivot"] = [-piv[0], piv[1], piv[2]]
+        mirrored["mirror"] = True
+        self.cube(right, [-ox - sx, oy, oz], size, **mirrored)
 
-    def rivet_line(self, bone, start, end, count, mat="BRONZE", radius=0.62):
+    def rivets(self, bone: str, start, end, count: int, radius=0.45, mat="BRONZE") -> None:
         for i in range(count):
             t = 0.5 if count == 1 else i / (count - 1)
             x = start[0] + (end[0] - start[0]) * t
             y = start[1] + (end[1] - start[1]) * t
             z = start[2] + (end[2] - start[2]) * t
-            self.cube(bone, [x-radius, y-radius, z-radius], [radius*2]*3, mat, inflate=0.08)
+            self.cube(bone, [x - radius, y - radius, z - radius], [radius * 2, radius * 2, radius * 2], mat, inflate=0.06)
 
-    def spike_chain(self, bone, base, direction, segments, start_size, mat="HORN", bend=(0, 0, 0)):
-        x, y, z = base
-        dx, dy, dz = direction
-        bx, by, bz = bend
-        size = start_size
-        for i in range(segments):
-            t = i / max(1, segments - 1)
-            length = 2.8 + (1.0 - t) * 1.4
-            px = x + dx * i * 2.45 + bx * i * i
-            py = y + dy * i * 2.45 + by * i * i
-            pz = z + dz * i * 2.45 + bz * i * i
-            self.cube(bone, [px-size/2, py, pz-size/2], [size, length, size], mat,
-                      rotation=[dz*18, 0, -dx*18], pivot=[px, py, pz])
-            size *= 0.79
-
-
-def add_armour_ring(m, bone, y, half_w, depth, strips, height, mat, front_z=-6.0):
-    # A faceted ring: narrow rotated strips form a rounded silhouette.
-    for side in (-1, 1):
-        for i in range(strips):
-            t = (i + 0.5) / strips
-            x = side * (half_w - t * 2.8)
-            z = front_z + (t - 0.5) * depth * 0.35
-            ang = side * (8 + t * 16)
-            m.cube(bone, [x-1.55, y, z], [3.1, height, depth], mat,
-                   rotation=[0, ang, side*2], pivot=[x, y+height/2, 0])
+    def plate_fan(self, bone: str, y: float, half_width: float, z: float, rows: int, cols: int, mat="DARK_STEEL") -> None:
+        for row in range(rows):
+            row_width = half_width * 2 - row * 1.3
+            for col in range(cols):
+                t = (col + 0.5) / cols
+                x = -row_width / 2 + t * row_width
+                edge = abs(t - 0.5) * 2
+                ang_y = (t - 0.5) * 24
+                ang_x = -5 - row * 1.4
+                self.cube(
+                    bone,
+                    [x - 1.05, y - row * 1.85, z - edge * 0.45],
+                    [2.1, 2.35, 1.15],
+                    mat,
+                    rotation=[ang_x, ang_y, (t - 0.5) * 8],
+                    pivot=[x, y - row * 1.85 + 1.0, z],
+                    inflate=0.04,
+                )
 
 
-def build_model():
-    m = ModelBuilder()
+def make_bones(m: ModelBuilder) -> None:
     m.bone("root", pivot=[0, 0, 0])
-    m.bone("pelvis", "root", [0, 43, 0])
-    m.bone("waist", "pelvis", [0, 52, 0])
-    m.bone("torso", "waist", [0, 58, 0])
+    m.bone("hips", "root", [0, 42, 0])
+    m.bone("torso", "hips", [0, 56, 0])
     m.bone("chest", "torso", [0, 68, 0])
-    m.bone("neck", "chest", [0, 76, 0])
-    m.bone("head", "neck", [0, 81, 0])
-    m.bone("jaw", "head", [0, 77, -2])
-    m.bone("eye", "head", [0, 82, -7.6])
-    m.bone("horn_l", "head", [6.5, 91, 0])
-    m.bone("horn_r", "head", [-6.5, 91, 0], mirror=True)
+    m.bone("neck", "chest", [0, 77, 0])
+    m.bone("head", "neck", [0, 84, 0])
+    m.bone("jaw", "head", [0, 77, -5])
+    m.bone("eye", "head", [0, 84, -9])
+    m.bone("horn_left", "head", [6.5, 90, 0])
+    m.bone("horn_right", "head", [-6.5, 90, 0], mirror=True)
 
-    for side, sign in (("l", 1), ("r", -1)):
-        m.bone(f"shoulder_{side}", "chest", [sign*13, 70, 0], mirror=sign < 0)
-        m.bone(f"upper_arm_{side}", f"shoulder_{side}", [sign*17, 63, 0], mirror=sign < 0)
-        m.bone(f"elbow_{side}", f"upper_arm_{side}", [sign*17.5, 52, 0], mirror=sign < 0)
-        m.bone(f"forearm_{side}", f"elbow_{side}", [sign*17.5, 49, 0], mirror=sign < 0)
-        m.bone(f"hand_{side}", f"forearm_{side}", [sign*17.5, 37, 0], mirror=sign < 0)
-        m.bone(f"thigh_{side}", "pelvis", [sign*6.2, 42, 0], mirror=sign < 0)
-        m.bone(f"knee_{side}", f"thigh_{side}", [sign*6.2, 26, 0], mirror=sign < 0)
-        m.bone(f"shin_{side}", f"knee_{side}", [sign*6.2, 23, 0], mirror=sign < 0)
-        m.bone(f"ankle_{side}", f"shin_{side}", [sign*6.2, 8, 0], mirror=sign < 0)
-        m.bone(f"foot_{side}", f"ankle_{side}", [sign*6.2, 5, -1], mirror=sign < 0)
+    for label, sign in (("left", 1), ("right", -1)):
+        m.bone(f"shoulder_{label}", "chest", [sign * 13, 71, 0], mirror=sign < 0)
+        m.bone(f"arm_{label}", f"shoulder_{label}", [sign * 18, 63, 0], mirror=sign < 0)
+        m.bone(f"elbow_{label}", f"arm_{label}", [sign * 18, 52, 0], mirror=sign < 0)
+        m.bone(f"forearm_{label}", f"elbow_{label}", [sign * 18, 47, 0], mirror=sign < 0)
+        m.bone(f"hand_{label}", f"forearm_{label}", [sign * 18, 36, 0], mirror=sign < 0)
+        m.bone(f"leg_{label}", "hips", [sign * 6, 41, 0], mirror=sign < 0)
+        m.bone(f"knee_{label}", f"leg_{label}", [sign * 6, 26, 0], mirror=sign < 0)
+        m.bone(f"shin_{label}", f"knee_{label}", [sign * 6, 22, 0], mirror=sign < 0)
+        m.bone(f"ankle_{label}", f"shin_{label}", [sign * 6, 7, 0], mirror=sign < 0)
+        m.bone(f"foot_{label}", f"ankle_{label}", [sign * 6, 4, -2], mirror=sign < 0)
 
-    m.bone("sword", "hand_r", [-17.5, 37, -1])
-    m.bone("cape_top", "chest", [0, 72, 6])
-    m.bone("cape_mid", "cape_top", [0, 58, 6.5])
-    m.bone("cape_bottom", "cape_mid", [0, 43, 7])
-    m.bone("cape_tail_l", "cape_bottom", [5, 29, 7])
-    m.bone("cape_tail_r", "cape_bottom", [-5, 29, 7])
+    m.bone("sword", "hand_right", [-18, 36, -2])
+    m.bone("cape_top", "chest", [0, 72, 6.5])
+    m.bone("cape_mid", "cape_top", [0, 58, 7.2])
+    m.bone("cape_bottom", "cape_mid", [0, 42, 7.8])
+    m.bone("cape_tail_left", "cape_bottom", [4.8, 28, 8.3])
+    m.bone("cape_tail_right", "cape_bottom", [-4.8, 28, 8.3], mirror=True)
 
-    # Under-armour anatomy and articulated mail.
-    m.cube("pelvis", [-10, 39, -5.5], [20, 10, 11], "CHAIN", inflate=0.25)
-    m.cube("waist", [-9, 49, -4.8], [18, 10, 9.6], "LEATHER", inflate=0.15)
-    m.cube("torso", [-11, 54, -5.8], [22, 14, 11.6], "CHAIN", inflate=0.3)
-    m.cube("chest", [-13, 63, -6.8], [26, 12, 13.6], "DARK_STEEL", inflate=0.35)
-    add_armour_ring(m, "chest", 64, 13.5, 3.0, 4, 9.0, "DARK_STEEL", -8.2)
 
-    # Layered cuirass with a raised sternum, bronze borders and engraved rune studs.
-    for i in range(5):
-        y = 62.5 + i * 2.15
-        w = 21.5 - i * 1.2
-        m.cube("chest", [-w/2, y, -8.4-i*0.08], [w, 2.4, 2.1], "STEEL",
-               rotation=[-5-i*1.2, 0, 0], pivot=[0, y+1.2, -7])
-        m.cube("chest", [-w/2-0.35, y+1.65, -8.8], [w+0.7, 0.72, 0.72], "BRONZE")
-    m.cube("chest", [-1.2, 62.5, -10.0], [2.4, 11.5, 1.45], "RUNE", inflate=0.08)
-    for sign in (-1, 1):
-        for i in range(4):
-            y = 64 + i * 2.15
-            x = sign * (3.0 + i*0.55)
-            m.cube("chest", [x-1.0, y, -9.65], [2.0, 1.2, 1.0], "BRONZE",
-                   rotation=[0, 0, sign*(18+i*3)], pivot=[x, y, -9])
-    m.rivet_line("chest", [-10.5, 72.3, -7.4], [10.5, 72.3, -7.4], 9)
+def build_body(m: ModelBuilder) -> None:
+    # Hidden volumes under the armour. These give the boss non-stickman proportions.
+    m.cube("hips", [-10.5, 37.5, -5.7], [21, 11.5, 11.4], "CHAIN", inflate=0.25)
+    m.cube("torso", [-11, 50, -5.8], [22, 17, 11.6], "CHAIN", inflate=0.32)
+    m.cube("chest", [-13.6, 62, -7.0], [27.2, 14.2, 14.0], "DARK_STEEL", inflate=0.4)
+    m.cube("neck", [-4.9, 73, -4.6], [9.8, 6.2, 9.2], "FLESH", inflate=0.16)
 
-    # Back plate, collar and gorget.
-    m.cube("chest", [-11.8, 64, 5.5], [23.6, 10, 2.0], "DARK_STEEL", rotation=[5,0,0], pivot=[0,69,6])
-    for i in range(3):
-        m.cube("neck", [-6.5+i*0.5, 74+i*1.25, -5.5], [13-i, 2.0, 11], "BRONZE" if i == 0 else "STEEL", inflate=0.12)
-    m.cube("neck", [-4.5, 75, -3.8], [9, 6, 7.6], "FLESH")
-
-    # Belt, buckle, segmented faulds and tassets.
-    m.cube("pelvis", [-12, 46.2, -6.2], [24, 3.0, 12.4], "LEATHER", inflate=0.2)
-    m.cube("pelvis", [-3.1, 45.5, -7.4], [6.2, 4.5, 1.7], "BRONZE", inflate=0.16)
-    m.cube("pelvis", [-1.8, 46.25, -7.8], [3.6, 3.0, 0.8], "RUNE")
-    for side in (-1, 0, 1):
-        for layer in range(4):
-            x = side * 7.0
-            y = 42.5 - layer*2.2
-            w = 7.2 if side else 8.0
-            rotz = side * (5 + layer*2)
-            m.cube("pelvis", [x-w/2, y, -6.6], [w, 3.0, 2.0], "DARK_STEEL",
-                   rotation=[-7-layer*2, 0, rotz], pivot=[x,y+1.5,-5.7])
-            m.cube("pelvis", [x-w/2, y-0.15, -7.0], [w, 0.65, 0.7], "BRONZE")
-    for sign in (-1, 1):
-        for layer in range(3):
-            x = sign*11.1
-            y = 43-layer*2.5
-            m.cube("pelvis", [x-2.7, y, -3.8], [5.4, 3.3, 7.6], "STEEL",
-                   rotation=[0, sign*12, sign*(8+layer*3)], pivot=[x,y+1.5,0])
-
-    # Helmet shell: overlapping facets create a curved dome.
-    m.cube("head", [-6.7, 76.5, -6.2], [13.4, 12.5, 12.4], "FLESH")
-    for ring, (y, radius, height) in enumerate(((78,7.7,4.4),(82,7.3,4.0),(86,6.4,3.8),(89,5.0,3.2))):
-        facets = 10
-        for i in range(facets):
-            a = (i/facets)*math.tau
-            x = math.sin(a)*radius*0.68
-            z = math.cos(a)*radius*0.68
-            m.cube("head", [x-2.3, y, z-2.0], [4.6, height, 4.0], "DARK_STEEL",
-                   rotation=[0, math.degrees(a), 0], pivot=[x,y+height/2,z], inflate=0.12)
-    # Face frame and one-eye socket.
-    m.cube("head", [-7.8, 78.0, -8.1], [15.6, 8.8, 2.2], "DARK_STEEL", inflate=0.15)
-    for sign in (-1,1):
-        m.cube("head", [sign*3.4-(3.2 if sign<0 else 0), 80.0, -9.1], [3.2, 5.2, 1.4], "BRONZE",
-               rotation=[0,0,sign*18], pivot=[sign*3.3,82.5,-8.5])
-        m.cube("head", [sign*5.4-(2.0 if sign<0 else 0), 77.0, -8.7], [2.0, 8.5, 1.5], "STEEL",
-               rotation=[0,0,sign*9], pivot=[sign*5.4,81,-8])
-    m.cube("head", [-1.15, 75.2, -9.4], [2.3, 8.4, 1.8], "BRONZE", rotation=[-8,0,0], pivot=[0,80,-8.5])
-    m.cube("eye", [-4.3, 79.1, -9.65], [8.6, 5.8, 1.05], "BLACK", inflate=0.05)
-    m.cube("eye", [-3.25, 79.9, -10.0], [6.5, 4.1, 0.9], "EYE", inflate=0.12)
-    m.cube("eye", [-0.72, 79.55, -10.45], [1.44, 4.8, 0.7], "BLACK")
-    m.rivet_line("head", [-6.2, 87.2, -6.8], [6.2, 87.2, -6.8], 7)
-    # Crown crest and rear neck guard.
+    # Chest armour: layered plates, bronze trims and runic sternum.
+    m.plate_fan("chest", 74.2, 13.4, -8.4, rows=6, cols=9, mat="STEEL")
+    m.plate_fan("chest", 72.7, 14.2, 5.6, rows=4, cols=8, mat="DARK_STEEL")
     for i in range(7):
-        y = 88+i*1.15
-        s = 3.5-i*0.34
-        m.cube("head", [-s/2, y, 1.5+i*0.18], [s, 2.5, 4.8-i*0.35], "BRONZE",
-               rotation=[-8-i*2,0,0], pivot=[0,y+1,2])
+        y = 62.2 + i * 1.9
+        width = 24.0 - i * 1.4
+        m.cube("chest", [-width / 2, y, -8.95], [width, 1.05, 1.05], "BRONZE", inflate=0.04)
+    m.cube("chest", [-1.35, 62.3, -10.05], [2.7, 12.3, 1.15], "RUNE", inflate=0.07)
+    for i in range(8):
+        y = 63 + i * 1.45
+        m.cube("chest", [-0.55, y, -10.45], [1.1, 0.45, 0.5], "EYE", rotation=[0, 0, 45], pivot=[0, y, -10])
+    m.rivets("chest", [-11.5, 73.5, -7.7], [11.5, 73.5, -7.7], 11)
+    m.rivets("chest", [-12.2, 64.0, -8.2], [-12.2, 72.0, -8.2], 5)
+    m.rivets("chest", [12.2, 64.0, -8.2], [12.2, 72.0, -8.2], 5)
+
+    # Gorget and collar.
     for i in range(4):
-        m.cube("head", [-6.5+i*0.45, 75-i*1.25, 4.8+i*0.2], [13-i*0.9, 2.2, 2.2], "DARK_STEEL",
-               rotation=[10+i*3,0,0], pivot=[0,76-i,5])
+        width = 15.5 - i * 1.8
+        y = 73.4 + i * 1.25
+        m.cube("neck", [-width / 2, y, -5.8 + i * 0.15], [width, 1.7, 11.6 - i], "BRONZE" if i == 0 else "STEEL", inflate=0.1)
+
+    # Belt, buckle, skirt faulds and tassets.
+    m.cube("hips", [-12.3, 46.4, -6.5], [24.6, 3.1, 13.0], "LEATHER", inflate=0.2)
+    m.cube("hips", [-3.4, 45.7, -7.8], [6.8, 4.6, 1.65], "BRONZE", inflate=0.16)
+    m.cube("hips", [-2.0, 46.5, -8.25], [4.0, 2.9, 0.75], "RUNE", inflate=0.04)
+    for row in range(4):
+        for col in range(7):
+            x = -10.5 + col * 3.5
+            y = 43.5 - row * 2.15
+            z = -6.7 - 0.15 * row
+            m.cube("hips", [x - 1.35, y, z], [2.7, 2.6, 1.5], "DARK_STEEL", rotation=[-7 - row * 2, 0, (col - 3) * 2.5], pivot=[x, y + 1, z])
+    for sign in (-1, 1):
+        for row in range(4):
+            m.cube("hips", [sign * 10.4 - 2.4, 43.0 - row * 2.3, -3.8], [4.8, 3.0, 7.6], "STEEL", rotation=[0, sign * 15, sign * (8 + row * 2)], pivot=[sign * 10.4, 44 - row * 2, 0])
+
+
+def build_head(m: ModelBuilder) -> None:
+    m.cube("head", [-6.9, 77.4, -6.7], [13.8, 12.9, 13.4], "FLESH", inflate=0.25)
+    # Helmet dome built from facets.
+    for ring, (y, radius, height, facets) in enumerate(((78.3, 7.9, 3.8, 12), (82.0, 7.5, 3.6, 12), (85.3, 6.7, 3.4, 10), (88.4, 5.4, 3.0, 8))):
+        for i in range(facets):
+            a = i / facets * math.tau
+            x = math.sin(a) * radius * 0.64
+            z = math.cos(a) * radius * 0.64
+            m.cube("head", [x - 2.15, y, z - 1.85], [4.3, height, 3.7], "DARK_STEEL", rotation=[0, math.degrees(a), 0], pivot=[x, y + height / 2, z], inflate=0.1)
+    # Face mask and one-eyed visor.
+    m.cube("head", [-8.2, 78.2, -8.95], [16.4, 8.6, 2.1], "DARK_STEEL", inflate=0.14)
+    m.cube("eye", [-4.5, 80.2, -10.25], [9.0, 4.9, 0.82], "BLACK", inflate=0.04)
+    m.cube("eye", [-3.25, 80.75, -10.8], [6.5, 3.75, 0.82], "EYE", inflate=0.14)
+    m.cube("eye", [-0.62, 80.45, -11.25], [1.24, 4.4, 0.55], "BLACK", inflate=0.02)
+    for sign in (-1, 1):
+        m.cube("head", [sign * 3.35 - (3.0 if sign < 0 else 0), 80.0, -10.0], [3.0, 5.4, 1.2], "BRONZE", rotation=[0, 0, sign * 18], pivot=[sign * 3.4, 82.4, -9.2])
+        m.cube("head", [sign * 6.0 - (1.7 if sign < 0 else 0), 76.6, -9.55], [1.7, 9.4, 1.1], "STEEL", rotation=[0, 0, sign * 9], pivot=[sign * 6.0, 81.0, -9])
+    m.cube("head", [-1.05, 75.6, -9.75], [2.1, 8.8, 1.4], "BRONZE", rotation=[-8, 0, 0], pivot=[0, 80, -9])
+    m.rivets("head", [-6.5, 87.5, -7.7], [6.5, 87.5, -7.7], 9)
+
+    # Crest and rear neck guard.
+    for i in range(8):
+        y = 88.1 + i * 1.05
+        size = 3.9 - i * 0.36
+        m.cube("head", [-size / 2, y, 1.0 + i * 0.22], [size, 2.45, 4.8 - i * 0.36], "BRONZE", rotation=[-7 - i * 2, 0, 0], pivot=[0, y + 1, 2.0])
+    for i in range(5):
+        m.cube("head", [-6.8 + i * 0.45, 75.3 - i * 1.3, 5.0 + i * 0.2], [13.6 - i * 0.9, 2.2, 2.1], "DARK_STEEL", rotation=[10 + i * 3, 0, 0], pivot=[0, 76 - i, 5.2])
 
     # Jaw, tusks and teeth.
-    m.cube("jaw", [-5.4, 73.0, -7.0], [10.8, 5.0, 8.5], "FLESH", rotation=[5,0,0], pivot=[0,76,-2])
-    m.cube("jaw", [-6.1, 72.2, -7.5], [12.2, 3.0, 9.0], "DARK_STEEL", inflate=0.1)
-    for sign in (-1,1):
-        m.cube("jaw", [sign*3.8-(1.5 if sign<0 else 0), 72.0, -8.2], [1.5, 4.2, 1.5], "HORN",
-               rotation=[-16,0,sign*8], pivot=[sign*3.8,74,-7])
-    for i in range(5):
-        m.cube("jaw", [-3.2+i*1.3, 72.0, -8.0], [0.85, 1.7+(i%2)*0.4, 0.85], "HORN")
+    m.cube("jaw", [-5.7, 73.0, -7.7], [11.4, 5.0, 8.7], "FLESH", rotation=[5, 0, 0], pivot=[0, 76, -4])
+    m.cube("jaw", [-6.3, 72.1, -8.15], [12.6, 2.9, 8.8], "DARK_STEEL", inflate=0.1)
+    for sign in (-1, 1):
+        m.cube("jaw", [sign * 3.8 - (1.35 if sign < 0 else 0), 71.9, -8.7], [1.35, 4.2, 1.35], "HORN", rotation=[-18, 0, sign * 8], pivot=[sign * 3.8, 74, -8])
+    for i in range(7):
+        x = -4.1 + i * 1.35
+        m.cube("jaw", [x, 72.0, -8.55], [0.72, 1.5 + (i % 2) * 0.55, 0.72], "HORN")
 
-    # Curved segmented horns.
-    for sign, bone in ((1,"horn_l"),(-1,"horn_r")):
-        for i in range(8):
-            t=i/7
-            x=sign*(6.0+i*1.45-t*t*1.5)
-            y=88.5+i*1.55+t*t*2.8
-            z=1.2+i*0.28
-            s=4.1*(1-t*0.78)
-            m.cube(bone,[x-s/2,y,z-s/2],[s,3.4,s],"HORN",
-                   rotation=[-12-i*2,sign*(4+i*3),-sign*(24+i*5)],pivot=[x,y,z],mirror=sign<0)
+    # Horns with many tapering segments to look curved in silhouette.
+    for sign, bone in ((1, "horn_left"), (-1, "horn_right")):
+        for i in range(11):
+            t = i / 10
+            x = sign * (6.2 + i * 1.32 - t * t * 2.0)
+            y = 88.9 + i * 1.30 + t * t * 3.4
+            z = 1.0 + i * 0.33
+            s = 4.0 * (1 - t * 0.78)
+            m.cube(bone, [x - s / 2, y, z - s / 2], [s, 3.25, s], "HORN", rotation=[-12 - i * 1.9, sign * (5 + i * 3.0), -sign * (25 + i * 4.5)], pivot=[x, y, z], mirror=sign < 0)
 
-    # Shoulder pauldrons, layered arms, elbow spikes and articulated gauntlets.
-    for sign, side in ((1,"l"),(-1,"r")):
-        sh=f"shoulder_{side}"; ua=f"upper_arm_{side}"; el=f"elbow_{side}"; fa=f"forearm_{side}"; hand=f"hand_{side}"
-        m.cube(ua,[sign*13.5-(8 if sign<0 else 0),51.5,-4.5],[8,13,9],"CHAIN",inflate=0.2,mirror=sign<0)
-        for layer in range(5):
-            x=sign*(13.2+layer*1.15)
-            y=69.5-layer*1.65
-            w=8.0+layer*1.15
-            m.cube(sh,[x-w/2,y,-6.8-layer*0.12],[w,4.2,13.6+layer*0.35],"DARK_STEEL",
-                   rotation=[0,sign*(4+layer*2),-sign*(8+layer*5)],pivot=[sign*13,y+2,0],inflate=0.18,mirror=sign<0)
-            m.cube(sh,[x-w/2,y+3.2,-7.3],[w,0.7,14.2],"BRONZE",mirror=sign<0)
-        for i in range(3):
-            x=sign*(17.5+i*2.0); y=72+i*1.3
-            m.cube(sh,[x-1.1,y,-1.1],[2.2,4.5-i*0.7,2.2],"HORN",
-                   rotation=[0,0,-sign*(25+i*12)],pivot=[x,y,0],mirror=sign<0)
-        for layer in range(4):
-            m.cube(ua,[sign*13.0-(9.0 if sign<0 else 0),58-layer*2.5,-5.0],[9.0,3.5,10.0],"STEEL",
-                   rotation=[0,0,-sign*(2+layer*2)],pivot=[sign*17.5,60-layer*2.5,0],mirror=sign<0)
-        m.cube(el,[sign*13.1-(8.8 if sign<0 else 0),48.5,-5.1],[8.8,5.6,10.2],"DARK_STEEL",inflate=0.25,mirror=sign<0)
-        m.spike_chain(el,[sign*20.2,50,-0.6],[sign,0.35,0],4,2.4,"HORN",bend=(-sign*0.05,0.03,0))
-        m.cube(fa,[sign*13.4-(8.2 if sign<0 else 0),37.0,-4.4],[8.2,13.0,8.8],"CHAIN",inflate=0.15,mirror=sign<0)
-        for layer in range(5):
-            y=39+layer*2.3; w=8.6-layer*0.35
-            m.cube(fa,[sign*13.2-(w if sign<0 else 0),y,-5.2],[w,3.0,10.4],"STEEL",
-                   rotation=[-2-layer,0,-sign*2],pivot=[sign*17.4,y,0],mirror=sign<0)
-        m.cube(fa,[sign*14.4-(6.1 if sign<0 else 0),39,-6.2],[6.1,8.6,1.4],"RUNE",mirror=sign<0)
-        m.cube(hand,[sign*14.1-(7 if sign<0 else 0),31.5,-4.5],[7,7,9],"DARK_STEEL",inflate=0.18,mirror=sign<0)
-        for finger in range(4):
-            z=-3.8+finger*2.15
-            m.cube(hand,[sign*14.0-(7.2 if sign<0 else 0),30.0,z],[7.2,2.0,1.55],"STEEL",
-                   rotation=[finger*1.5,0,0],pivot=[sign*17.5,31,z],mirror=sign<0)
-        m.rivet_line(hand,[sign*15.0,37.2,-4.7],[sign*20.0,37.2,-4.7],4)
 
-    # Leg armour: cuisses, poleyns, greaves, sabatons and side fins.
-    for sign, side in ((1,"l"),(-1,"r")):
-        th=f"thigh_{side}"; knee=f"knee_{side}"; sh=f"shin_{side}"; ankle=f"ankle_{side}"; foot=f"foot_{side}"
-        m.cube(th,[sign*1.5-(10 if sign<0 else 0),24.5,-5.1],[10,18,10.2],"CHAIN",inflate=0.2,mirror=sign<0)
-        for layer in range(5):
-            y=35-layer*2.7; w=10.8-layer*0.28
-            m.cube(th,[sign*1.1-(w if sign<0 else 0),y,-6],[w,3.7,12],"STEEL",
-                   rotation=[-2-layer,0,-sign*1.8],pivot=[sign*6.3,y,0],mirror=sign<0)
-            m.cube(th,[sign*2.0-(w-1.8 if sign<0 else 0),y+2.9,-6.6],[w-1.8,0.65,1.0],"BRONZE",mirror=sign<0)
-        m.cube(knee,[sign*0.6-(11.2 if sign<0 else 0),21.7,-6.2],[11.2,7.0,12.4],"DARK_STEEL",inflate=0.25,mirror=sign<0)
-        m.cube(knee,[sign*3.1-(6.2 if sign<0 else 0),22.8,-8.2],[6.2,4.5,2.8],"RUNE",rotation=[-12,0,0],pivot=[sign*6.2,25,-6],mirror=sign<0)
-        m.spike_chain(knee,[sign*11.2,24,0],[sign,0.15,0],3,2.4,"HORN",bend=(-sign*0.04,0,0))
-        m.cube(sh,[sign*2.1-(8.4 if sign<0 else 0),7.2,-4.6],[8.4,16,9.2],"CHAIN",mirror=sign<0)
-        for layer in range(6):
-            y=9+layer*2.25; w=9.6-layer*0.18
-            m.cube(sh,[sign*1.4-(w if sign<0 else 0),y,-5.6],[w,3.0,11.2],"DARK_STEEL",
-                   rotation=[2+layer*0.8,0,-sign*1.2],pivot=[sign*6.2,y,0],mirror=sign<0)
-        m.cube(sh,[sign*3.3-(5.8 if sign<0 else 0),10,-6.7],[5.8,10.5,1.3],"RUNE",mirror=sign<0)
-        m.cube(ankle,[sign*1.4-(9.6 if sign<0 else 0),4.0,-5.3],[9.6,5.2,10.6],"BRONZE",inflate=0.1,mirror=sign<0)
-        m.cube(foot,[sign*1.0-(10.4 if sign<0 else 0),0,-8.7],[10.4,6.2,16.0],"DARK_STEEL",inflate=0.25,mirror=sign<0)
-        for toe in range(4):
-            x=sign*(2.2+toe*2.35)
-            if sign<0: x=sign*(2.2+toe*2.35)
-            m.cube(foot,[x-(2.0 if sign<0 else 0),0.15,-10.2],[2.0,3.0,5.0],"STEEL",
-                   rotation=[-8,0,sign*(toe-1.5)*2],pivot=[x,1.5,-8],mirror=sign<0)
+def build_limbs(m: ModelBuilder) -> None:
+    for label, sign in (("left", 1), ("right", -1)):
+        sh, arm, elbow = f"shoulder_{label}", f"arm_{label}", f"elbow_{label}"
+        fore, hand = f"forearm_{label}", f"hand_{label}"
+        leg, knee, shin, ankle, foot = f"leg_{label}", f"knee_{label}", f"shin_{label}", f"ankle_{label}", f"foot_{label}"
 
-    # Greatsword: leather grip, sculpted guard, fuller, edge strips, runes and pommel.
-    m.cube("sword",[-19.1,34.0,-2.2],[3.2,10.5,3.2],"LEATHER",rotation=[0,0,-4],pivot=[-17.5,38,-0.6])
-    for i in range(5):
-        m.cube("sword",[-19.45,34.6+i*1.9,-2.55],[3.9,0.75,3.9],"BRONZE")
-    m.cube("sword",[-28.0,31.0,-2.8],[21.0,3.2,4.4],"BRONZE",rotation=[0,0,-3],pivot=[-17.5,32.5,-0.6])
-    for sign in (-1,1):
-        x=-17.5+sign*10.3
-        m.spike_chain("sword",[x,31.2,-0.5],[sign,0.05,0],3,2.0,"HORN",bend=(-sign*0.04,0,0))
-    m.cube("sword",[-21.4,-3.0,-2.15],[7.8,34.5,3.1],"BLADE")
-    m.cube("sword",[-18.8,-2.5,-2.75],[2.6,33.5,4.3],"DARK_STEEL",inflate=-0.05)
-    m.cube("sword",[-21.8,-2.5,-2.5],[1.15,34.0,3.8],"STEEL")
-    m.cube("sword",[-14.35,-2.5,-2.5],[1.15,34.0,3.8],"STEEL")
-    m.cube("sword",[-19.45,1.0,-3.0],[3.9,25.0,0.9],"RUNE")
-    for i in range(6):
-        m.cube("sword",[-20.2,3+i*4.0,-3.35],[5.4,0.7,0.65],"BRONZE")
-    for i in range(6):
-        y=-3.0-i*1.2; w=7.8-i*1.1
-        m.cube("sword",[-17.5-w/2,y,-2.1],[w,1.5,3.0],"BLADE")
-    m.cube("sword",[-20.2,43.6,-2.9],[5.4,4.8,4.8],"BRONZE",rotation=[0,0,8],pivot=[-17.5,45,-0.5])
-    m.cube("sword",[-18.8,47.0,-1.6],[2.6,3.2,2.6],"RUNE",rotation=[0,0,45],pivot=[-17.5,48,-0.3])
+        # Shoulder pauldrons.
+        for row in range(4):
+            for col in range(5):
+                x = sign * (12.1 + col * 1.55)
+                y = 69.7 - row * 1.7
+                z = -5.2 + col * 1.8 - row * 0.1
+                m.cube(sh, [x - 1.4, y, z], [2.8, 2.2, 2.8], "DARK_STEEL", rotation=[row * 4, sign * (col * 7 - 12), sign * (18 + row * 4)], pivot=[sign * 13.0, 70, 0], inflate=0.12, mirror=sign < 0)
+        m.cube(sh, [sign * 18.0 - (2.2 if sign < 0 else 0), 70.0, -0.9], [2.2, 4.2, 2.2], "HORN", rotation=[10, 0, -sign * 35], pivot=[sign * 18.5, 70.5, 0], mirror=sign < 0)
 
-    # Multi-strip cape with independent lower tails; thin overlapping strips read as cloth folds.
-    cape_specs=(("cape_top",58,72,12,11.5),("cape_mid",43,59,11,10.5),("cape_bottom",28,44,10,9.5))
-    for bone,y0,y1,strips,half in cape_specs:
-        h=y1-y0
-        for i in range(strips):
-            t=(i+0.5)/strips
-            x=-half+2*half*t
-            fold=math.sin(t*math.pi*5)*0.65
-            m.cube(bone,[x-1.25,y0,6.0+fold],[2.5,h,1.2],"CLOTH",
-                   rotation=[2+abs(fold)*2,0,(t-0.5)*4],pivot=[x,y1,6.5])
-        m.cube(bone,[-half-0.4,y0,5.8],[0.8,h,1.7],"BRONZE")
-        m.cube(bone,[half-0.4,y0,5.8],[0.8,h,1.7],"BRONZE")
-    for sign,bone in ((1,"cape_tail_l"),(-1,"cape_tail_r")):
+        # Arms: mail core, biceps, vambraces, elbows, gauntlets and fingers.
+        m.cube(arm, [sign * 14.1 - (5.2 if sign < 0 else 0), 54.0, -3.1], [5.2, 11.5, 6.2], "CHAIN", inflate=0.18, mirror=sign < 0)
         for i in range(5):
-            x=sign*(1.2+i*1.9)
-            length=13-i*1.1
-            m.cube(bone,[x-(1.9 if sign<0 else 0),15+i*0.8,6.4+math.sin(i)*0.5],[1.9,length,1.1],"CLOTH",
-                   rotation=[4+i*1.5,0,sign*(2+i)],pivot=[x,29,7],mirror=sign<0)
+            y = 62.0 - i * 2.0
+            m.cube(arm, [sign * 14.0 - (5.9 if sign < 0 else 0), y, -3.6], [5.9, 2.1, 7.2], "STEEL", rotation=[0, sign * 4, sign * (3 + i * 2)], pivot=[sign * 17.5, y + 1, 0], mirror=sign < 0)
+        m.cube(elbow, [sign * 15.3 - (4.6 if sign < 0 else 0), 49.8, -3.0], [4.6, 4.6, 6.0], "BRONZE", inflate=0.12, mirror=sign < 0)
+        m.cube(elbow, [sign * 18.2 - (2.0 if sign < 0 else 0), 50.5, -0.9], [2.0, 3.4, 2.0], "HORN", rotation=[0, 0, -sign * 38], pivot=[sign * 19.2, 51.8, 0], mirror=sign < 0)
+        m.cube(fore, [sign * 14.2 - (5.6 if sign < 0 else 0), 38.2, -3.2], [5.6, 11.8, 6.4], "CHAIN", inflate=0.15, mirror=sign < 0)
+        for i in range(6):
+            y = 48.0 - i * 1.65
+            width = 6.5 - i * 0.18
+            m.cube(fore, [sign * 13.8 - (width if sign < 0 else 0), y, -3.65], [width, 1.9, 7.3], "DARK_STEEL", rotation=[0, sign * 3, -sign * (4 + i)], pivot=[sign * 17.3, y, 0], mirror=sign < 0)
+        m.cube(hand, [sign * 14.3 - (6.0 if sign < 0 else 0), 32.0, -3.2], [6.0, 5.0, 6.4], "STEEL", inflate=0.16, mirror=sign < 0)
+        for finger in range(5):
+            z = -3.2 + finger * 1.45
+            length = 3.8 if finger not in (0, 4) else 3.0
+            m.cube(hand, [sign * 17.1 - (1.05 if sign < 0 else 0), 29.6, z], [1.05, length, 1.05], "BRONZE", rotation=[-8, 0, sign * 4], pivot=[sign * 17.6, 32, z], mirror=sign < 0)
 
-    # Final micro-detail pass: rivets along major armour seams.
-    for bone, y, x0, x1, z, n in (
-        ("pelvis",48.7,-10.5,10.5,-6.5,10),("chest",63.2,-11.0,11.0,-8.0,10),
-        ("forearm_l",48.8,13.8,20.3,-5.3,5),("forearm_r",48.8,-20.3,-13.8,-5.3,5),
-        ("shin_l",21.8,2.4,10.1,-5.7,5),("shin_r",21.8,-10.1,-2.4,-5.7,5)):
-        m.rivet_line(bone,[x0,y,z],[x1,y,z],n)
+        # Legs: thigh armour, knees, greaves and boots.
+        m.cube(leg, [sign * 3.0 - (6.4 if sign < 0 else 0), 27.0, -3.5], [6.4, 15.2, 7.0], "CHAIN", inflate=0.2, mirror=sign < 0)
+        for i in range(7):
+            y = 39.0 - i * 1.9
+            m.cube(leg, [sign * 2.55 - (7.0 if sign < 0 else 0), y, -4.0], [7.0, 2.2, 8.0], "STEEL", rotation=[0, sign * 3, sign * (3 + i * 1.5)], pivot=[sign * 6, y + 1, 0], mirror=sign < 0)
+        m.cube(knee, [sign * 2.55 - (6.9 if sign < 0 else 0), 23.3, -4.2], [6.9, 5.0, 8.4], "BRONZE", inflate=0.14, mirror=sign < 0)
+        m.cube(knee, [sign * 5.1 - (2.0 if sign < 0 else 0), 25.0, -5.0], [2.0, 2.1, 2.0], "HORN", rotation=[-35, 0, sign * 7], pivot=[sign * 6.1, 26, -4.2], mirror=sign < 0)
+        m.cube(shin, [sign * 2.9 - (6.2 if sign < 0 else 0), 8.5, -3.45], [6.2, 14.7, 6.9], "CHAIN", inflate=0.17, mirror=sign < 0)
+        for i in range(8):
+            y = 21.2 - i * 1.55
+            width = 6.9 - i * 0.08
+            m.cube(shin, [sign * 2.5 - (width if sign < 0 else 0), y, -3.8], [width, 1.85, 7.6], "DARK_STEEL", rotation=[0, sign * 2, sign * (2 + i)], pivot=[sign * 6, y, 0], mirror=sign < 0)
+        m.cube(ankle, [sign * 3.0 - (6.0 if sign < 0 else 0), 5.4, -3.3], [6.0, 3.2, 6.6], "BRONZE", inflate=0.12, mirror=sign < 0)
+        m.cube(foot, [sign * 1.8 - (8.2 if sign < 0 else 0), 0.1, -7.2], [8.2, 5.2, 11.3], "DARK_STEEL", inflate=0.18, mirror=sign < 0)
+        for toe in range(4):
+            z = -7.8 + toe * 2.2
+            m.cube(foot, [sign * 6.0 - (1.6 if sign < 0 else 0), 0.7, z], [1.6, 2.0, 1.6], "HORN", rotation=[-8, 0, sign * 10], pivot=[sign * 6.4, 2.0, z], mirror=sign < 0)
 
-    geo={
-        "format_version":"1.12.0",
-        "minecraft:geometry":[{
-            "description":{
-                "identifier":"geometry.cyclops_knight",
-                "texture_width":ATLAS,"texture_height":ATLAS,
-                "visible_bounds_width":7.2,"visible_bounds_height":7.2,
-                "visible_bounds_offset":[0,3.0,0]
-            },
-            "bones":m.bones
-        }]
+
+def build_sword_and_cape(m: ModelBuilder) -> None:
+    # Giant two-handed sword attached to the right hand.
+    m.cube("sword", [-19.0, 17.0, -2.5], [2.0, 40.0, 5.0], "BLADE", inflate=0.08)
+    m.cube("sword", [-18.65, 18.5, -2.9], [1.3, 37.0, 0.75], "EDGE")
+    m.cube("sword", [-18.65, 18.5, 2.15], [1.3, 37.0, 0.75], "EDGE")
+    m.cube("sword", [-19.35, 19.4, -0.55], [2.7, 34.8, 1.1], "DARK_STEEL", inflate=0.02)
+    for i in range(11):
+        y = 23.0 + i * 2.65
+        m.cube("sword", [-19.75, y, -0.68], [0.52, 1.15, 1.36], "RUNE", rotation=[0, 0, 45], pivot=[-19.5, y + 0.5, 0])
+    m.cube("sword", [-24.6, 37.0, -1.7], [13.2, 2.5, 3.4], "BRONZE", inflate=0.12)
+    for sign in (-1, 1):
+        m.cube("sword", [-18.8 + sign * 6.5, 37.0, -1.2], [2.3, 4.4, 2.4], "HORN", rotation=[0, 0, sign * 38], pivot=[-18.0 + sign * 6.5, 38.5, 0])
+    m.cube("sword", [-19.8, 30.5, -1.55], [3.6, 9.5, 3.1], "LEATHER", inflate=0.08)
+    for i in range(5):
+        m.cube("sword", [-20.0, 31.0 + i * 1.7, -1.75], [4.0, 0.55, 3.5], "BRONZE")
+    m.cube("sword", [-20.9, 25.3, -2.1], [5.8, 5.8, 4.2], "BRONZE", rotation=[0, 0, 45], pivot=[-18.0, 28.1, 0], inflate=0.1)
+
+    # Tattered cape in articulated strips.
+    for row, bone in enumerate(("cape_top", "cape_mid", "cape_bottom")):
+        y = 58 - row * 14
+        height = 15.0 if row < 2 else 13.0
+        for col in range(8):
+            x = -10.8 + col * 3.1
+            z = 6.7 + abs(col - 3.5) * 0.15
+            rotz = (col - 3.5) * 2.0
+            rotx = 5 + row * 4 + abs(col - 3.5) * 1.5
+            m.cube(bone, [x, y - row * 0.7, z], [2.85, height, 1.0], "CLOTH", rotation=[rotx, 0, rotz], pivot=[0, y + height, z])
+            if col in (0, 7) or (row == 2 and col % 2 == 0):
+                m.cube(bone, [x + 0.5, y - 2.5, z + 0.35], [1.5, height * 0.42, 0.85], "SHADOW", rotation=[rotx + 6, 0, rotz * 1.2], pivot=[0, y + height, z])
+    for label, sign in (("left", 1), ("right", -1)):
+        bone = f"cape_tail_{label}"
+        for i in range(5):
+            m.cube(bone, [sign * (1.2 + i * 0.9) - (2.4 if sign < 0 else 0), 13.0 - i * 1.8, 8.1 + i * 0.25], [2.4, 10.5 - i * 0.7, 0.9], "CLOTH", rotation=[15 + i * 5, 0, sign * (10 + i * 4)], pivot=[sign * 3, 28, 8], mirror=sign < 0)
+
+
+def build_model() -> tuple[dict, int, int]:
+    m = ModelBuilder()
+    make_bones(m)
+    build_body(m)
+    build_head(m)
+    build_limbs(m)
+    build_sword_and_cape(m)
+
+    geometry = {
+        "format_version": "1.12.0",
+        "minecraft:geometry": [
+            {
+                "description": {
+                    "identifier": "geometry.cyclops_knight",
+                    "texture_width": ATLAS,
+                    "texture_height": ATLAS,
+                    "visible_bounds_width": 5.8,
+                    "visible_bounds_height": 6.4,
+                    "visible_bounds_offset": [0, 2.8, 0],
+                },
+                "bones": m.bones,
+            }
+        ],
     }
-    return geo,m
+    return geometry, len(m.bones), m.cube_count
 
 
-def k(*pairs):
-    return {str(t): list(v) for t,v in pairs}
+def key(*values):
+    return {str(round(t, 3)): list(v) for t, v in values}
 
 
-def anim(length, bones, loop=False, sounds=None):
-    out={"loop":loop,"animation_length":length,"bones":bones}
-    if sounds: out["sound_effects"]={str(t):{"effect":s} for t,s in sounds}
-    return out
+def build_animations() -> dict:
+    animations = {
+        "animation.cyclops_knight.idle": {
+            "loop": True,
+            "animation_length": 4.0,
+            "bones": {
+                "hips": {"position": key((0, [0, 0, 0]), (2, [0, -0.55, 0]), (4, [0, 0, 0]))},
+                "torso": {"rotation": key((0, [1, 0, 0]), (2, [3.5, 0, 0]), (4, [1, 0, 0]))},
+                "chest": {"rotation": key((0, [2, 0, 0]), (2, [5, 0, 0]), (4, [2, 0, 0]))},
+                "head": {"rotation": key((0, [0, 0, 0]), (1.3, [1.5, -4, 0]), (2.6, [-1, 3, 0]), (4, [0, 0, 0]))},
+                "jaw": {"rotation": key((0, [0, 0, 0]), (3.0, [4, 0, 0]), (3.4, [0, 0, 0]))},
+                "shoulder_left": {"rotation": key((0, [0, 0, -3]), (2, [0, 0, -6]), (4, [0, 0, -3]))},
+                "shoulder_right": {"rotation": key((0, [0, 0, 3]), (2, [0, 0, 6]), (4, [0, 0, 3]))},
+                "arm_left": {"rotation": key((0, [6, 0, -5]), (2, [10, 0, -8]), (4, [6, 0, -5]))},
+                "arm_right": {"rotation": key((0, [-12, 0, 8]), (2, [-9, 0, 10]), (4, [-12, 0, 8]))},
+                "forearm_right": {"rotation": key((0, [-35, 0, 0]), (2, [-32, 0, 0]), (4, [-35, 0, 0]))},
+                "sword": {"rotation": key((0, [-10, 0, 0]), (2, [-12, 0, 0]), (4, [-10, 0, 0]))},
+                "cape_top": {"rotation": key((0, [4, 0, 0]), (2, [7, 0, 0]), (4, [4, 0, 0]))},
+                "cape_mid": {"rotation": key((0, [3, 0, 0]), (2.2, [9, 0, 0]), (4, [3, 0, 0]))},
+                "cape_bottom": {"rotation": key((0, [2, 0, 0]), (2.35, [12, 0, 0]), (4, [2, 0, 0]))},
+            },
+        },
+        "animation.cyclops_knight.walk": {
+            "loop": True,
+            "animation_length": 1.6,
+            "bones": {
+                "hips": {"position": key((0, [0, 0, 0]), (0.4, [0, -1.15, 0]), (0.8, [0, 0, 0]), (1.2, [0, -1.15, 0]), (1.6, [0, 0, 0])), "rotation": key((0, [0, 0, -3]), (0.8, [0, 0, 3]), (1.6, [0, 0, -3]))},
+                "torso": {"rotation": key((0, [0, 8, 0]), (0.8, [0, -8, 0]), (1.6, [0, 8, 0]))},
+                "chest": {"rotation": key((0, [6, -4, 0]), (0.8, [6, 4, 0]), (1.6, [6, -4, 0]))},
+                "head": {"rotation": key((0, [-4, 0, 2]), (0.8, [-4, 0, -2]), (1.6, [-4, 0, 2]))},
+                "leg_left": {"rotation": key((0, [-32, 0, 0]), (0.8, [28, 0, 0]), (1.6, [-32, 0, 0]))},
+                "shin_left": {"rotation": key((0, [10, 0, 0]), (0.4, [40, 0, 0]), (0.8, [8, 0, 0]), (1.6, [10, 0, 0]))},
+                "foot_left": {"rotation": key((0, [8, 0, 0]), (0.4, [-14, 0, 0]), (0.8, [0, 0, 0]), (1.6, [8, 0, 0]))},
+                "leg_right": {"rotation": key((0, [28, 0, 0]), (0.8, [-32, 0, 0]), (1.6, [28, 0, 0]))},
+                "shin_right": {"rotation": key((0, [8, 0, 0]), (0.8, [10, 0, 0]), (1.2, [40, 0, 0]), (1.6, [8, 0, 0]))},
+                "foot_right": {"rotation": key((0, [0, 0, 0]), (0.8, [8, 0, 0]), (1.2, [-14, 0, 0]), (1.6, [0, 0, 0]))},
+                "shoulder_left": {"rotation": key((0, [18, 0, -5]), (0.8, [-18, 0, -5]), (1.6, [18, 0, -5]))},
+                "shoulder_right": {"rotation": key((0, [-10, 0, 5]), (0.8, [10, 0, 5]), (1.6, [-10, 0, 5]))},
+                "cape_top": {"rotation": key((0, [10, 0, 0]), (0.4, [16, 0, 0]), (0.8, [10, 0, 0]), (1.2, [16, 0, 0]), (1.6, [10, 0, 0]))},
+                "cape_mid": {"rotation": key((0, [8, 0, 0]), (0.5, [20, 0, 0]), (0.9, [8, 0, 0]), (1.3, [20, 0, 0]), (1.6, [8, 0, 0]))},
+                "cape_bottom": {"rotation": key((0, [6, 0, 0]), (0.6, [26, 0, 0]), (1.0, [6, 0, 0]), (1.4, [26, 0, 0]), (1.6, [6, 0, 0]))},
+            },
+            "sound_effects": {"0.4": {"effect": "entity.cyclops_knight.step"}, "1.2": {"effect": "entity.cyclops_knight.step"}},
+        },
+        "animation.cyclops_knight.attack_swing": {
+            "loop": False,
+            "animation_length": 1.4,
+            "bones": {
+                "hips": {"rotation": key((0, [0, 0, 0]), (0.5, [0, -35, 0]), (0.75, [0, 45, 0]), (1.1, [0, 30, 0]), (1.4, [0, 0, 0]))},
+                "torso": {"rotation": key((0, [0, 0, 0]), (0.5, [-6, -20, 0]), (0.75, [14, 25, 0]), (1.4, [0, 0, 0]))},
+                "chest": {"rotation": key((0, [0, 0, 0]), (0.5, [-8, -18, -5]), (0.75, [18, 20, 6]), (1.4, [0, 0, 0]))},
+                "head": {"rotation": key((0, [0, 0, 0]), (0.5, [-10, 30, 0]), (0.75, [8, -15, 0]), (1.4, [0, 0, 0]))},
+                "shoulder_right": {"rotation": key((0, [0, 0, 5]), (0.5, [-160, -30, 30]), (0.7, [-160, -30, 30]), (0.85, [20, 20, 0]), (1.4, [0, 0, 5]))},
+                "arm_right": {"rotation": key((0, [-12, 0, 8]), (0.5, [-40, -10, 20]), (0.85, [20, 10, 0]), (1.4, [-12, 0, 8]))},
+                "forearm_right": {"rotation": key((0, [-35, 0, 0]), (0.5, [-90, 0, 0]), (0.85, [-10, 0, 0]), (1.4, [-35, 0, 0]))},
+                "shoulder_left": {"rotation": key((0, [0, 0, -5]), (0.5, [-120, 40, -20]), (0.85, [10, -20, 0]), (1.4, [0, 0, -5]))},
+                "forearm_left": {"rotation": key((0, [0, 0, 0]), (0.5, [-80, 0, 0]), (0.85, [-20, 0, 0]), (1.4, [0, 0, 0]))},
+                "sword": {"rotation": key((0, [-10, 0, 0]), (0.5, [-30, 0, 0]), (0.85, [20, 0, 0]), (1.4, [-10, 0, 0]))},
+                "cape_mid": {"rotation": key((0, [3, 0, 0]), (0.5, [-10, 0, 0]), (0.9, [35, 0, 0]), (1.4, [3, 0, 0]))},
+                "cape_bottom": {"rotation": key((0, [2, 0, 0]), (0.6, [-15, 0, 0]), (1.0, [45, 0, 0]), (1.4, [2, 0, 0]))},
+            },
+            "sound_effects": {"0.65": {"effect": "entity.cyclops_knight.swing"}},
+        },
+        "animation.cyclops_knight.attack_slam": {
+            "loop": False,
+            "animation_length": 2.4,
+            "bones": {
+                "hips": {"position": key((0, [0, 0, 0]), (1.2, [0, 6, 0]), (1.8, [0, -3, 0]), (2.4, [0, 0, 0])), "rotation": key((0, [0, 0, 0]), (1.2, [-10, 0, 0]), (1.8, [8, 0, 0]), (2.4, [0, 0, 0]))},
+                "torso": {"rotation": key((0, [0, 0, 0]), (1.2, [-18, 0, 0]), (1.8, [22, 0, 0]), (2.4, [0, 0, 0]))},
+                "chest": {"rotation": key((0, [0, 0, 0]), (1.2, [-25, 0, 0]), (1.8, [30, 0, 0]), (2.4, [0, 0, 0]))},
+                "head": {"rotation": key((0, [0, 0, 0]), (1.2, [-30, 0, 0]), (1.8, [20, 0, 0]), (2.4, [0, 0, 0]))},
+                "jaw": {"rotation": key((0, [0, 0, 0]), (1.0, [18, 0, 0]), (1.9, [24, 0, 0]), (2.4, [0, 0, 0]))},
+                "shoulder_right": {"rotation": key((0, [0, 0, 5]), (1.2, [-175, 0, 10]), (1.75, [-175, 0, 10]), (1.8, [-20, 0, 5]), (2.4, [0, 0, 5]))},
+                "shoulder_left": {"rotation": key((0, [0, 0, -5]), (1.2, [-175, 0, -10]), (1.75, [-175, 0, -10]), (1.8, [-20, 0, -5]), (2.4, [0, 0, -5]))},
+                "sword": {"rotation": key((0, [-10, 0, 0]), (1.2, [0, 0, 0]), (1.8, [-5, 0, 0]), (2.4, [-10, 0, 0]))},
+                "leg_left": {"rotation": key((0, [0, 0, 0]), (1.2, [-25, 0, -8]), (1.8, [20, 0, -10]), (2.4, [0, 0, 0]))},
+                "leg_right": {"rotation": key((0, [0, 0, 0]), (1.2, [-25, 0, 8]), (1.8, [20, 0, 10]), (2.4, [0, 0, 0]))},
+                "cape_top": {"rotation": key((0, [4, 0, 0]), (1.2, [-20, 0, 0]), (1.85, [40, 0, 0]), (2.4, [4, 0, 0]))},
+                "cape_mid": {"rotation": key((0, [3, 0, 0]), (1.3, [-25, 0, 0]), (1.95, [55, 0, 0]), (2.4, [3, 0, 0]))},
+                "cape_bottom": {"rotation": key((0, [2, 0, 0]), (1.4, [-30, 0, 0]), (2.05, [65, 0, 0]), (2.4, [2, 0, 0]))},
+            },
+            "sound_effects": {"0.1": {"effect": "entity.cyclops_knight.armor"}, "1.8": {"effect": "entity.cyclops_knight.slam"}},
+        },
+        "animation.cyclops_knight.roar": {
+            "loop": False,
+            "animation_length": 2.2,
+            "bones": {
+                "hips": {"position": key((0, [0, 0, 0]), (0.4, [0, -2, 0]), (0.8, [0, 1, 0]), (2.2, [0, 0, 0]))},
+                "torso": {"rotation": key((0, [0, 0, 0]), (0.4, [12, 0, 0]), (0.8, [-18, 0, 0]), (1.8, [-14, 0, 0]), (2.2, [0, 0, 0]))},
+                "chest": {"rotation": key((0, [0, 0, 0]), (0.4, [14, 0, 0]), (0.8, [-22, 0, 0]), (1.8, [-18, 0, 0]), (2.2, [0, 0, 0]))},
+                "head": {"rotation": key((0, [0, 0, 0]), (0.4, [20, 0, 0]), (0.8, [-35, 0, 0]), (1.0, [-38, 3, 0]), (1.2, [-36, -3, 0]), (1.6, [-38, 3, 0]), (2.2, [0, 0, 0]))},
+                "jaw": {"rotation": key((0, [0, 0, 0]), (0.8, [32, 0, 0]), (1.8, [30, 0, 0]), (2.2, [0, 0, 0]))},
+                "shoulder_right": {"rotation": key((0, [0, 0, 5]), (0.8, [-60, 0, 60]), (1.8, [-60, 0, 60]), (2.2, [0, 0, 5]))},
+                "shoulder_left": {"rotation": key((0, [0, 0, -5]), (0.8, [-60, 0, -60]), (1.8, [-60, 0, -60]), (2.2, [0, 0, -5]))},
+                "sword": {"rotation": key((0, [-10, 0, 0]), (0.8, [-30, 0, -20]), (1.8, [-30, 0, -20]), (2.2, [-10, 0, 0]))},
+            },
+            "sound_effects": {"0.75": {"effect": "entity.cyclops_knight.roar"}},
+        },
+        "animation.cyclops_knight.phase_transition": {
+            "loop": False,
+            "animation_length": 3.0,
+            "bones": {
+                "root": {"position": key((0, [0, 0, 0]), (0.15, [0, 0.7, 0]), (0.3, [0, 0, 0]), (0.45, [0, 0.7, 0]), (0.6, [0, 0, 0]))},
+                "chest": {"rotation": key((0, [0, 0, 0]), (0.6, [-18, 0, 0]), (1.2, [-24, 0, 0]), (2.2, [-10, 0, 0]), (3.0, [0, 0, 0]))},
+                "head": {"rotation": key((0, [0, 0, 0]), (0.6, [-30, 0, 0]), (1.8, [-38, 0, 0]), (3.0, [0, 0, 0]))},
+                "jaw": {"rotation": key((0, [0, 0, 0]), (0.6, [30, 0, 0]), (2.4, [32, 0, 0]), (3.0, [0, 0, 0]))},
+                "cape_top": {"rotation": key((0, [4, 0, 0]), (0.6, [35, 0, 0]), (1.6, [18, 0, 0]), (3.0, [4, 0, 0]))},
+                "cape_mid": {"rotation": key((0, [3, 0, 0]), (0.7, [55, 0, 0]), (1.7, [20, 0, 0]), (3.0, [3, 0, 0]))},
+            },
+            "sound_effects": {"0.4": {"effect": "entity.cyclops_knight.roar"}, "1.8": {"effect": "entity.cyclops_knight.armor"}},
+        },
+        "animation.cyclops_knight.cinematic_spawn": {
+            "loop": False,
+            "animation_length": 6.0,
+            "bones": {
+                "root": {"position": key((0, [0, -95, 0]), (2.5, [0, -95, 0]), (3.2, [0, 0, 0]))},
+                "hips": {"rotation": key((0, [35, 0, 0]), (3.2, [45, 0, 0]), (4.6, [0, 0, 0]), (6.0, [0, 0, 0])), "position": key((0, [0, 0, 0]), (3.2, [0, -18, 0]), (3.8, [0, -18, 0]), (4.6, [0, 0, 0]))},
+                "torso": {"rotation": key((0, [30, 0, 0]), (3.2, [30, 0, 0]), (4.6, [-6, 0, 0]), (5.0, [-14, 0, 0]), (6.0, [0, 0, 0]))},
+                "head": {"rotation": key((0, [40, 0, 0]), (3.8, [38, 0, 0]), (4.4, [-6, 0, 0]), (5.0, [-30, 0, 0]), (6.0, [0, 0, 0]))},
+                "jaw": {"rotation": key((0, [0, 0, 0]), (4.9, [0, 0, 0]), (5.1, [30, 0, 0]), (5.7, [28, 0, 0]), (6.0, [0, 0, 0]))},
+                "leg_left": {"rotation": key((0, [-60, 0, 0]), (3.2, [-70, 0, 0]), (4.6, [0, 0, 0]))},
+                "leg_right": {"rotation": key((0, [-60, 0, 0]), (3.2, [-70, 0, 0]), (4.6, [0, 0, 0]))},
+                "shin_left": {"rotation": key((0, [90, 0, 0]), (3.2, [95, 0, 0]), (4.6, [0, 0, 0]))},
+                "shin_right": {"rotation": key((0, [90, 0, 0]), (3.2, [95, 0, 0]), (4.6, [0, 0, 0]))},
+                "shoulder_right": {"rotation": key((0, [-30, 0, 10]), (4.6, [-10, 0, 5]), (5.0, [-70, 0, 55]), (5.6, [-70, 0, 55]), (6.0, [0, 0, 5]))},
+                "shoulder_left": {"rotation": key((0, [-30, 0, -10]), (4.6, [-10, 0, -5]), (5.0, [-70, 0, -55]), (5.6, [-70, 0, -55]), (6.0, [0, 0, -5]))},
+                "sword": {"rotation": key((0, [0, 0, 0]), (4.6, [-10, 0, 0]), (5.0, [-35, 0, -25]), (5.6, [-35, 0, -25]), (6.0, [-10, 0, 0]))},
+                "cape_top": {"rotation": key((0, [-40, 0, 0]), (3.2, [-60, 0, 0]), (3.4, [40, 0, 0]), (4.0, [10, 0, 0]), (6.0, [4, 0, 0]))},
+                "cape_mid": {"rotation": key((0, [-40, 0, 0]), (3.25, [-60, 0, 0]), (3.5, [55, 0, 0]), (4.2, [12, 0, 0]), (6.0, [3, 0, 0]))},
+                "cape_bottom": {"rotation": key((0, [-40, 0, 0]), (3.3, [-60, 0, 0]), (3.6, [70, 0, 0]), (4.4, [14, 0, 0]), (6.0, [2, 0, 0]))},
+            },
+            "sound_effects": {"3.2": {"effect": "entity.cyclops_knight.slam"}, "4.0": {"effect": "entity.cyclops_knight.armor"}, "5.0": {"effect": "entity.cyclops_knight.roar"}},
+        },
+        "animation.cyclops_knight.death": {
+            "loop": "hold_on_last_frame",
+            "animation_length": 4.5,
+            "bones": {
+                "hips": {"position": key((0, [0, 0, 0]), (1.2, [0, -6, 0]), (2.6, [0, -22, 0]), (3.4, [0, -40, 0]), (4.5, [0, -40, 0])), "rotation": key((0, [0, 0, 0]), (1.2, [8, 0, 0]), (2.6, [20, 0, 0]), (3.4, [85, 0, 0]), (4.5, [85, 0, 0]))},
+                "torso": {"rotation": key((0, [0, 0, 0]), (1.2, [12, 0, 0]), (2.6, [18, 0, 0]), (3.4, [-6, 0, 0]), (4.5, [-6, 0, 0]))},
+                "head": {"rotation": key((0, [0, 0, 0]), (0.6, [-25, 0, 0]), (1.2, [10, 0, 0]), (2.6, [25, 0, 0]), (3.4, [-15, 0, -8]), (4.5, [-15, 0, -8]))},
+                "jaw": {"rotation": key((0, [0, 0, 0]), (0.5, [28, 0, 0]), (1.6, [24, 0, 0]), (3.4, [10, 0, 0]), (4.5, [10, 0, 0]))},
+                "leg_left": {"rotation": key((0, [0, 0, 0]), (1.2, [-45, 0, -6]), (2.6, [-80, 0, -8]), (3.4, [-85, 0, -10]), (4.5, [-85, 0, -10]))},
+                "leg_right": {"rotation": key((0, [0, 0, 0]), (1.2, [-40, 0, 6]), (2.6, [-75, 0, 8]), (3.4, [-85, 0, 10]), (4.5, [-85, 0, 10]))},
+                "shoulder_right": {"rotation": key((0, [0, 0, 5]), (1.2, [-30, 0, 15]), (2.6, [-50, 0, 20]), (3.4, [-85, 0, 35]), (4.5, [-85, 0, 35]))},
+                "shoulder_left": {"rotation": key((0, [0, 0, -5]), (1.2, [-20, 0, -15]), (2.6, [-40, 0, -25]), (3.4, [-80, 0, -45]), (4.5, [-80, 0, -45]))},
+                "sword": {"rotation": key((0, [-10, 0, 0]), (1.2, [-40, 0, 0]), (2.0, [-60, 0, 30]), (3.4, [-70, 0, 40]), (4.5, [-70, 0, 40]))},
+                "cape_top": {"rotation": key((0, [4, 0, 0]), (1.2, [20, 0, 0]), (2.6, [30, 0, 0]), (3.4, [-90, 0, 0]), (4.5, [-90, 0, 0]))},
+                "cape_mid": {"rotation": key((0, [3, 0, 0]), (1.3, [25, 0, 0]), (2.7, [40, 0, 0]), (3.5, [-10, 0, 0]), (4.5, [-10, 0, 0]))},
+            },
+            "sound_effects": {"0.2": {"effect": "entity.cyclops_knight.death"}, "3.3": {"effect": "entity.cyclops_knight.slam"}},
+        },
+    }
+    return {"format_version": "1.8.0", "animations": animations}
 
 
-def build_animations():
-    A={}
-    A["animation.cyclops_knight.idle"]=anim(4.0,{
-        "pelvis":{"position":k((0,[0,0,0]),(2,[0,-0.45,0]),(4,[0,0,0])),"rotation":k((0,[0,0,-1]),(2,[0,0,1]),(4,[0,0,-1]))},
-        "torso":{"rotation":k((0,[1,0,0]),(2,[3,0,0]),(4,[1,0,0]))},
-        "chest":{"scale":k((0,[1,1,1]),(2,[1.018,1.012,1.018]),(4,[1,1,1]))},
-        "head":{"rotation":k((0,[0,-3,0]),(1.2,[1,2,0]),(2.6,[-1,4,0]),(4,[0,-3,0]))},
-        "eye":{"scale":k((0,[1,1,1]),(1.8,[1.05,1.05,1.05]),(2.0,[0.92,0.12,1]),(2.12,[1,1,1]),(4,[1,1,1]))},
-        "shoulder_l":{"rotation":k((0,[0,0,-2]),(2,[0,0,-4]),(4,[0,0,-2]))},
-        "shoulder_r":{"rotation":k((0,[0,0,2]),(2,[0,0,4]),(4,[0,0,2]))},
-        "forearm_r":{"rotation":k((0,[-28,0,0]),(2,[-31,0,0]),(4,[-28,0,0]))},
-        "cape_top":{"rotation":k((0,[4,0,0]),(2,[7,0,0]),(4,[4,0,0]))},
-        "cape_mid":{"rotation":k((0,[3,0,0]),(2.2,[9,0,0]),(4,[3,0,0]))},
-        "cape_bottom":{"rotation":k((0,[2,0,0]),(2.4,[12,0,0]),(4,[2,0,0]))},
-        "cape_tail_l":{"rotation":k((0,[1,0,-1]),(2.5,[8,0,3]),(4,[1,0,-1]))},
-        "cape_tail_r":{"rotation":k((0,[1,0,1]),(2.3,[8,0,-3]),(4,[1,0,1]))},
-    },True)
-    A["animation.cyclops_knight.walk"]=anim(1.6,{
-        "pelvis":{"position":k((0,[0,0,0]),(.4,[0,-1.1,0]),(.8,[0,0,0]),(1.2,[0,-1.1,0]),(1.6,[0,0,0])),"rotation":k((0,[0,0,-3]),(.8,[0,0,3]),(1.6,[0,0,-3]))},
-        "torso":{"rotation":k((0,[4,7,0]),(.8,[4,-7,0]),(1.6,[4,7,0]))},
-        "head":{"rotation":k((0,[-3,-4,2]),(.8,[-3,4,-2]),(1.6,[-3,-4,2]))},
-        "thigh_l":{"rotation":k((0,[-30,0,0]),(.8,[26,0,0]),(1.6,[-30,0,0]))},
-        "knee_l":{"rotation":k((0,[8,0,0]),(.38,[42,0,0]),(.8,[5,0,0]),(1.6,[8,0,0]))},
-        "foot_l":{"rotation":k((0,[8,0,0]),(.4,[-18,0,0]),(.8,[0,0,0]),(1.6,[8,0,0]))},
-        "thigh_r":{"rotation":k((0,[26,0,0]),(.8,[-30,0,0]),(1.6,[26,0,0]))},
-        "knee_r":{"rotation":k((0,[5,0,0]),(.8,[8,0,0]),(1.18,[42,0,0]),(1.6,[5,0,0]))},
-        "foot_r":{"rotation":k((0,[0,0,0]),(.8,[8,0,0]),(1.2,[-18,0,0]),(1.6,[0,0,0]))},
-        "shoulder_l":{"rotation":k((0,[16,0,-4]),(.8,[-16,0,-4]),(1.6,[16,0,-4]))},
-        "shoulder_r":{"rotation":k((0,[-10,0,4]),(.8,[10,0,4]),(1.6,[-10,0,4]))},
-        "forearm_r":{"rotation":k((0,[-35,0,0]),(.8,[-30,0,0]),(1.6,[-35,0,0]))},
-        "cape_top":{"rotation":k((0,[8,0,0]),(.4,[15,0,0]),(.8,[8,0,0]),(1.2,[15,0,0]),(1.6,[8,0,0]))},
-        "cape_mid":{"rotation":k((0,[9,0,0]),(.5,[20,0,0]),(.9,[9,0,0]),(1.3,[20,0,0]),(1.6,[9,0,0]))},
-        "cape_bottom":{"rotation":k((0,[10,0,0]),(.58,[28,0,0]),(1.0,[10,0,0]),(1.38,[28,0,0]),(1.6,[10,0,0]))},
-    },True,[(.4,"entity.cyclops_knight.step"),(1.2,"entity.cyclops_knight.step")])
-    A["animation.cyclops_knight.attack_swing"]=anim(1.45,{
-        "pelvis":{"rotation":k((0,[0,0,0]),(.48,[0,-32,0]),(.7,[0,-38,0]),(.82,[0,52,0]),(1.15,[0,25,0]),(1.45,[0,0,0]))},
-        "torso":{"rotation":k((0,[0,0,0]),(.5,[-8,-24,-4]),(.72,[-10,-30,-5]),(.84,[18,34,7]),(1.45,[0,0,0]))},
-        "head":{"rotation":k((0,[0,0,0]),(.5,[-8,28,0]),(.84,[8,-18,0]),(1.45,[0,0,0]))},
-        "shoulder_r":{"rotation":k((0,[0,0,3]),(.5,[-138,-28,28]),(.72,[-148,-35,32]),(.84,[18,18,0]),(1.45,[0,0,3]))},
-        "upper_arm_r":{"rotation":k((0,[-8,0,6]),(.5,[-42,-12,20]),(.84,[26,14,0]),(1.45,[-8,0,6]))},
-        "elbow_r":{"rotation":k((0,[0,0,0]),(.5,[-35,0,0]),(.84,[8,0,0]),(1.45,[0,0,0]))},
-        "forearm_r":{"rotation":k((0,[-28,0,0]),(.5,[-82,0,0]),(.84,[-8,0,0]),(1.45,[-28,0,0]))},
-        "shoulder_l":{"rotation":k((0,[0,0,-3]),(.5,[-112,35,-22]),(.84,[15,-20,0]),(1.45,[0,0,-3]))},
-        "upper_arm_l":{"rotation":k((0,[5,0,-4]),(.5,[-32,25,-20]),(.84,[12,-12,0]),(1.45,[5,0,-4]))},
-        "forearm_l":{"rotation":k((0,[0,0,0]),(.5,[-76,0,0]),(.84,[-18,0,0]),(1.45,[0,0,0]))},
-        "sword":{"rotation":k((0,[-8,0,0]),(.5,[-28,0,-5]),(.84,[24,0,6]),(1.45,[-8,0,0]))},
-        "thigh_l":{"rotation":k((0,[0,0,0]),(.5,[-18,0,-5]),(.84,[22,0,-3]),(1.45,[0,0,0]))},
-        "thigh_r":{"rotation":k((0,[0,0,0]),(.5,[14,0,5]),(.84,[-24,0,3]),(1.45,[0,0,0]))},
-        "cape_mid":{"rotation":k((0,[3,0,0]),(.5,[-12,0,-8]),(.95,[38,0,12]),(1.45,[3,0,0]))},
-        "cape_bottom":{"rotation":k((0,[2,0,0]),(.56,[-18,0,-12]),(1.02,[52,0,18]),(1.45,[2,0,0]))},
-    },False,[(.62,"entity.cyclops_knight.swing"),(.84,"entity.cyclops_knight.armor")])
-    A["animation.cyclops_knight.attack_slam"]=anim(2.45,{
-        "pelvis":{"position":k((0,[0,0,0]),(1.2,[0,4,0]),(1.72,[0,5,0]),(1.82,[0,-3,0]),(2.45,[0,0,0])),"rotation":k((0,[0,0,0]),(1.2,[-12,0,0]),(1.82,[10,0,0]),(2.45,[0,0,0]))},
-        "torso":{"rotation":k((0,[0,0,0]),(1.2,[-22,0,0]),(1.72,[-28,0,0]),(1.82,[30,0,0]),(2.45,[0,0,0]))},
-        "head":{"rotation":k((0,[0,0,0]),(1.2,[-26,0,0]),(1.82,[24,0,0]),(2.45,[0,0,0]))},
-        "jaw":{"rotation":k((0,[0,0,0]),(.9,[16,0,0]),(1.9,[20,0,0]),(2.45,[0,0,0]))},
-        "shoulder_l":{"rotation":k((0,[0,0,-3]),(1.2,[-170,0,-8]),(1.72,[-175,0,-8]),(1.82,[-18,0,-3]),(2.45,[0,0,-3]))},
-        "shoulder_r":{"rotation":k((0,[0,0,3]),(1.2,[-170,0,8]),(1.72,[-175,0,8]),(1.82,[-18,0,3]),(2.45,[0,0,3]))},
-        "forearm_l":{"rotation":k((0,[0,0,0]),(1.2,[-38,0,0]),(1.82,[-48,0,0]),(2.45,[0,0,0]))},
-        "forearm_r":{"rotation":k((0,[-28,0,0]),(1.2,[-38,0,0]),(1.82,[-48,0,0]),(2.45,[-28,0,0]))},
-        "sword":{"rotation":k((0,[-8,0,0]),(1.2,[0,0,0]),(1.82,[-4,0,0]),(2.45,[-8,0,0]))},
-        "thigh_l":{"rotation":k((0,[0,0,0]),(1.2,[-22,0,-8]),(1.82,[18,0,-10]),(2.45,[0,0,0]))},
-        "thigh_r":{"rotation":k((0,[0,0,0]),(1.2,[-22,0,8]),(1.82,[18,0,10]),(2.45,[0,0,0]))},
-        "knee_l":{"rotation":k((0,[0,0,0]),(1.2,[28,0,0]),(1.82,[14,0,0]),(2.45,[0,0,0]))},
-        "knee_r":{"rotation":k((0,[0,0,0]),(1.2,[28,0,0]),(1.82,[14,0,0]),(2.45,[0,0,0]))},
-        "cape_top":{"rotation":k((0,[4,0,0]),(1.2,[-20,0,0]),(1.88,[44,0,0]),(2.45,[4,0,0]))},
-        "cape_mid":{"rotation":k((0,[3,0,0]),(1.3,[-26,0,0]),(1.96,[60,0,0]),(2.45,[3,0,0]))},
-        "cape_bottom":{"rotation":k((0,[2,0,0]),(1.4,[-32,0,0]),(2.04,[74,0,0]),(2.45,[2,0,0]))},
-    },False,[(.1,"entity.cyclops_knight.armor"),(1.82,"entity.cyclops_knight.slam")])
-    A["animation.cyclops_knight.roar"]=anim(2.25,{
-        "pelvis":{"position":k((0,[0,0,0]),(.42,[0,-2,0]),(.78,[0,1,0]),(2.25,[0,0,0]))},
-        "torso":{"rotation":k((0,[0,0,0]),(.4,[12,0,0]),(.78,[-18,0,0]),(1.85,[-14,0,0]),(2.25,[0,0,0]))},
-        "head":{"rotation":k((0,[0,0,0]),(.4,[18,0,0]),(.78,[-34,0,0]),(1.0,[-38,3,0]),(1.2,[-36,-3,0]),(1.4,[-38,3,0]),(1.85,[-32,0,0]),(2.25,[0,0,0]))},
-        "jaw":{"rotation":k((0,[0,0,0]),(.65,[0,0,0]),(.8,[34,0,0]),(1.85,[30,0,0]),(2.25,[0,0,0]))},
-        "eye":{"scale":k((0,[1,1,1]),(.7,[1,1,1]),(1.0,[1.18,1.18,1.1]),(1.85,[1.12,1.12,1.05]),(2.25,[1,1,1]))},
-        "shoulder_l":{"rotation":k((0,[0,0,-3]),(.8,[-58,0,-58]),(1.85,[-58,0,-58]),(2.25,[0,0,-3]))},
-        "shoulder_r":{"rotation":k((0,[0,0,3]),(.8,[-58,0,58]),(1.85,[-58,0,58]),(2.25,[0,0,3]))},
-        "cape_mid":{"rotation":k((0,[3,0,0]),(.9,[28,0,0]),(1.3,[16,0,0]),(1.75,[28,0,0]),(2.25,[3,0,0]))},
-        "cape_bottom":{"rotation":k((0,[2,0,0]),(1.0,[40,0,0]),(1.4,[22,0,0]),(1.85,[40,0,0]),(2.25,[2,0,0]))},
-    },False,[(.74,"entity.cyclops_knight.roar")])
-    A["animation.cyclops_knight.phase_transition"]=anim(3.4,{
-        "pelvis":{"position":k((0,[0,0,0]),(.6,[0,-5,0]),(1.8,[0,-5,0]),(2.2,[0,2,0]),(3.4,[0,0,0]))},
-        "torso":{"rotation":k((0,[0,0,0]),(.6,[24,0,0]),(1.4,[18,0,0]),(2.1,[-20,0,0]),(3.4,[0,0,0]))},
-        "head":{"rotation":k((0,[0,0,0]),(.6,[32,0,0]),(1.4,[18,0,0]),(2.1,[-42,0,0]),(2.7,[-28,0,0]),(3.4,[0,0,0]))},
-        "jaw":{"rotation":k((0,[0,0,0]),(1.5,[0,0,0]),(2.0,[36,0,0]),(2.8,[32,0,0]),(3.4,[0,0,0]))},
-        "eye":{"scale":k((0,[1,1,1]),(1.0,[.8,.8,1]),(1.6,[1.35,1.35,1.15]),(2.8,[1.2,1.2,1.1]),(3.4,[1,1,1]))},
-        "shoulder_l":{"rotation":k((0,[0,0,-3]),(.7,[18,0,-18]),(2.0,[-72,0,-62]),(2.8,[-50,0,-45]),(3.4,[0,0,-3]))},
-        "shoulder_r":{"rotation":k((0,[0,0,3]),(.7,[18,0,18]),(2.0,[-72,0,62]),(2.8,[-50,0,45]),(3.4,[0,0,3]))},
-        "cape_top":{"rotation":k((0,[4,0,0]),(1.7,[-16,0,0]),(2.2,[55,0,0]),(3.4,[4,0,0]))},
-        "cape_mid":{"rotation":k((0,[3,0,0]),(1.8,[-25,0,0]),(2.3,[72,0,0]),(3.4,[3,0,0]))},
-        "cape_bottom":{"rotation":k((0,[2,0,0]),(1.9,[-32,0,0]),(2.4,[88,0,0]),(3.4,[2,0,0]))},
-    },False,[(1.55,"entity.cyclops_knight.armor"),(1.95,"entity.cyclops_knight.roar")])
-    A["animation.cyclops_knight.cinematic_spawn"]=anim(6.0,{
-        "root":{"position":k((0,[0,-100,0]),(2.45,[0,-100,0]),(3.15,[0,0,0]))},
-        "pelvis":{"position":k((0,[0,0,0]),(3.15,[0,-18,0]),(3.85,[0,-18,0]),(4.55,[0,0,0])),"rotation":k((0,[36,0,0]),(3.85,[40,0,0]),(4.55,[0,0,0]),(6,[0,0,0]))},
-        "torso":{"rotation":k((0,[28,0,0]),(3.8,[28,0,0]),(4.55,[-8,0,0]),(5.0,[-16,0,0]),(6,[0,0,0]))},
-        "head":{"rotation":k((0,[38,0,0]),(3.8,[38,0,0]),(4.45,[-8,0,0]),(5.0,[-32,0,0]),(5.65,[-26,0,0]),(6,[0,0,0]))},
-        "jaw":{"rotation":k((0,[0,0,0]),(4.9,[0,0,0]),(5.08,[32,0,0]),(5.72,[28,0,0]),(6,[0,0,0]))},
-        "thigh_l":{"rotation":k((0,[-58,0,0]),(3.8,[-70,0,0]),(4.55,[0,0,0]))},
-        "thigh_r":{"rotation":k((0,[-58,0,0]),(3.8,[-70,0,0]),(4.55,[0,0,0]))},
-        "knee_l":{"rotation":k((0,[88,0,0]),(3.8,[95,0,0]),(4.55,[0,0,0]))},
-        "knee_r":{"rotation":k((0,[88,0,0]),(3.8,[95,0,0]),(4.55,[0,0,0]))},
-        "shoulder_l":{"rotation":k((0,[-28,0,-10]),(3.8,[-20,0,-10]),(4.55,[-8,0,-4]),(5.0,[-68,0,-54]),(5.65,[-68,0,-54]),(6,[0,0,-3]))},
-        "shoulder_r":{"rotation":k((0,[-28,0,10]),(3.8,[-20,0,10]),(4.55,[-8,0,4]),(5.0,[-68,0,54]),(5.65,[-68,0,54]),(6,[0,0,3]))},
-        "cape_top":{"rotation":k((0,[-42,0,0]),(3.15,[-62,0,0]),(3.38,[44,0,0]),(4.1,[10,0,0]),(6,[4,0,0]))},
-        "cape_mid":{"rotation":k((0,[-42,0,0]),(3.22,[-64,0,0]),(3.52,[62,0,0]),(4.28,[12,0,0]),(6,[3,0,0]))},
-        "cape_bottom":{"rotation":k((0,[-42,0,0]),(3.3,[-66,0,0]),(3.65,[82,0,0]),(4.45,[14,0,0]),(6,[2,0,0]))},
-    },False,[(3.15,"entity.cyclops_knight.slam"),(4.0,"entity.cyclops_knight.armor"),(5.0,"entity.cyclops_knight.roar")])
-    A["animation.cyclops_knight.death"]=anim(4.6,{
-        "pelvis":{"position":k((0,[0,0,0]),(1.2,[0,-6,0]),(2.6,[0,-22,0]),(3.5,[0,-40,0]),(4.6,[0,-40,0])),"rotation":k((0,[0,0,0]),(1.2,[8,0,0]),(2.6,[20,0,0]),(3.5,[86,0,0]),(4.6,[86,0,0]))},
-        "torso":{"rotation":k((0,[0,0,0]),(1.2,[12,0,0]),(2.6,[18,0,0]),(3.5,[-8,0,0]),(4.6,[-8,0,0]))},
-        "head":{"rotation":k((0,[0,0,0]),(.6,[-24,0,0]),(1.2,[10,0,0]),(2.6,[25,0,0]),(3.5,[-16,0,-8]),(4.6,[-16,0,-8]))},
-        "jaw":{"rotation":k((0,[0,0,0]),(.5,[28,0,0]),(1.6,[24,0,0]),(3.5,[10,0,0]),(4.6,[10,0,0]))},
-        "eye":{"scale":k((0,[1,1,1]),(1.4,[1.15,1.15,1]),(2.3,[.8,.8,1]),(3.0,[.25,.25,1]),(4.6,[.05,.05,1]))},
-        "thigh_l":{"rotation":k((0,[0,0,0]),(1.2,[-45,0,-6]),(2.6,[-80,0,-8]),(3.5,[-85,0,-10]),(4.6,[-85,0,-10]))},
-        "thigh_r":{"rotation":k((0,[0,0,0]),(1.2,[-40,0,6]),(2.6,[-75,0,8]),(3.5,[-85,0,10]),(4.6,[-85,0,10]))},
-        "knee_l":{"rotation":k((0,[0,0,0]),(1.2,[70,0,0]),(2.6,[100,0,0]),(3.5,[10,0,0]),(4.6,[10,0,0]))},
-        "knee_r":{"rotation":k((0,[0,0,0]),(1.2,[65,0,0]),(2.6,[95,0,0]),(3.5,[10,0,0]),(4.6,[10,0,0]))},
-        "shoulder_l":{"rotation":k((0,[0,0,-3]),(1.2,[-20,0,-15]),(2.6,[-40,0,-25]),(3.5,[-80,0,-45]),(4.6,[-80,0,-45]))},
-        "shoulder_r":{"rotation":k((0,[0,0,3]),(1.2,[-30,0,15]),(2.6,[-50,0,20]),(3.5,[-85,0,35]),(4.6,[-85,0,35]))},
-        "sword":{"rotation":k((0,[-8,0,0]),(1.2,[-40,0,0]),(2.0,[-62,0,30]),(3.5,[-72,0,42]),(4.6,[-72,0,42]))},
-        "cape_top":{"rotation":k((0,[4,0,0]),(1.2,[20,0,0]),(2.6,[30,0,0]),(3.5,[-90,0,0]),(4.6,[-90,0,0]))},
-        "cape_mid":{"rotation":k((0,[3,0,0]),(1.3,[25,0,0]),(2.7,[40,0,0]),(3.6,[-10,0,0]),(4.6,[-10,0,0]))},
-        "cape_bottom":{"rotation":k((0,[2,0,0]),(1.4,[30,0,0]),(2.8,[50,0,0]),(3.7,[-5,0,0]),(4.6,[-5,0,0]))},
-    },"hold_on_last_frame",[(.2,"entity.cyclops_knight.death"),(3.4,"entity.cyclops_knight.slam")])
-    return {"format_version":"1.8.0","animations":A}
+class Image:
+    def __init__(self, w: int, h: int, color=(0, 0, 0, 0)) -> None:
+        self.w = w
+        self.h = h
+        self.px = [color] * (w * h)
+
+    def set(self, x: int, y: int, c) -> None:
+        if 0 <= x < self.w and 0 <= y < self.h:
+            self.px[y * self.w + x] = tuple(max(0, min(255, int(v))) for v in c)
+
+    def get(self, x: int, y: int):
+        if 0 <= x < self.w and 0 <= y < self.h:
+            return self.px[y * self.w + x]
+        return (0, 0, 0, 0)
+
+    def rect(self, x0: int, y0: int, x1: int, y1: int, c) -> None:
+        for y in range(max(0, y0), min(self.h, y1)):
+            off = y * self.w
+            for x in range(max(0, x0), min(self.w, x1)):
+                self.px[off + x] = c
+
+    def line(self, x0: int, y0: int, x1: int, y1: int, c, width=1) -> None:
+        dx = abs(x1 - x0)
+        dy = -abs(y1 - y0)
+        sx = 1 if x0 < x1 else -1
+        sy = 1 if y0 < y1 else -1
+        err = dx + dy
+        x, y = x0, y0
+        while True:
+            for yy in range(y - width, y + width + 1):
+                for xx in range(x - width, x + width + 1):
+                    if (xx - x) ** 2 + (yy - y) ** 2 <= width * width:
+                        self.set(xx, yy, c)
+            if x == x1 and y == y1:
+                break
+            e2 = 2 * err
+            if e2 >= dy:
+                err += dy
+                x += sx
+            if e2 <= dx:
+                err += dx
+                y += sy
+
+    def circle(self, cx: int, cy: int, r: int, c, fill=True) -> None:
+        for y in range(cy - r, cy + r + 1):
+            for x in range(cx - r, cx + r + 1):
+                d2 = (x - cx) ** 2 + (y - cy) ** 2
+                if (fill and d2 <= r * r) or (not fill and r * r - r * 3 <= d2 <= r * r + r * 3):
+                    self.set(x, y, c)
+
+    def save_png(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        raw = bytearray()
+        for y in range(self.h):
+            raw.append(0)
+            for r, g, b, a in self.px[y * self.w:(y + 1) * self.w]:
+                raw.extend((r, g, b, a))
+        def chunk(kind: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+        data = bytearray(bytes([137, 80, 78, 71, 13, 10, 26, 10]))
+        data.extend(chunk(b"IHDR", struct.pack(">IIBBBBB", self.w, self.h, 8, 6, 0, 0, 0)))
+        data.extend(chunk(b"IDAT", zlib.compress(bytes(raw), 9)))
+        data.extend(chunk(b"IEND", b""))
+        path.write_bytes(bytes(data))
 
 
-class Canvas:
-    def __init__(self,w,h): self.w=w; self.h=h; self.buf=bytearray(w*h*4)
-    def put(self,x,y,c,a=255):
-        if 0<=x<self.w and 0<=y<self.h:
-            i=(y*self.w+x)*4
-            self.buf[i:i+4]=bytes(max(0,min(255,int(v))) for v in (*c,a))
+def mix(a, b, t):
+    return tuple(int(a[i] * (1 - t) + b[i] * t) for i in range(3))
 
 
-def chunk(tag,data):
-    return struct.pack(">I",len(data))+tag+data+struct.pack(">I",zlib.crc32(tag+data)&0xffffffff)
+def clamp_color(c):
+    return tuple(max(0, min(255, int(v))) for v in c)
 
 
-def write_png(path,cv):
-    raw=bytearray(); stride=cv.w*4
-    for y in range(cv.h): raw.append(0); raw.extend(cv.buf[y*stride:(y+1)*stride])
-    hdr=struct.pack(">IIBBBBB",cv.w,cv.h,8,6,0,0,0)
-    path.write_bytes(b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",hdr)+chunk(b"IDAT",zlib.compress(bytes(raw),9))+chunk(b"IEND",b""))
+def shade_material(mat: str, x: int, y: int, rng: random.Random, enraged=False):
+    lo, mid, hi = PALETTE[mat]
+    u = (x % TILE) / (TILE - 1)
+    v = (y % TILE) / (TILE - 1)
+    grain = (math.sin(u * 37.0 + v * 11.0) + math.sin(u * 13.0 - v * 31.0) + math.sin((u + v) * 47.0)) / 3
+    scratches = 0.0
+    if mat in {"DARK_STEEL", "STEEL", "BLADE", "BRONZE"}:
+        scratches = 0.24 if ((x * 7 + y * 3) % 61 == 0 or (x * 5 - y * 11) % 89 == 0) else 0
+    t = 0.38 + 0.20 * grain + 0.18 * (1 - abs(u - 0.5) * 2) + scratches
+    c = mix(lo, hi, max(0, min(1, t)))
+    if mat == "CHAIN":
+        ring = ((x // 8 + y // 8) % 2 == 0 and (x % 16 in range(3, 12) or y % 16 in range(3, 12)))
+        c = mix(c, hi if ring else lo, 0.33)
+    elif mat == "CLOTH":
+        fold = 0.5 + 0.5 * math.sin(u * 8 * math.pi + math.sin(v * 8))
+        c = mix(lo, hi, 0.18 + 0.40 * fold + 0.18 * (1 - v))
+        if (x + y * 3) % 97 == 0:
+            c = mix(c, (20, 3, 5), 0.7)
+    elif mat == "FLESH":
+        pore = 0.05 if (x * 13 + y * 17) % 29 == 0 else 0
+        c = mix(lo, hi, 0.34 + 0.22 * grain + pore)
+    elif mat == "HORN":
+        bands = 0.5 + 0.5 * math.sin(v * 12 * math.pi + u * 2)
+        c = mix(lo, hi, 0.2 + 0.56 * bands)
+    elif mat in {"EYE", "RUNE", "BLOOD_RUNE"}:
+        pulse = 0.5 + 0.5 * math.sin((u - 0.5) ** 2 * 20 + v * 16)
+        c = mix(mid, hi, 0.35 + 0.45 * pulse)
+    elif mat == "BLACK":
+        c = mix(lo, mid, 0.15 + 0.18 * grain)
+    if enraged and mat in {"DARK_STEEL", "STEEL", "CHAIN", "BLACK", "FLESH", "CLOTH"}:
+        c = clamp_color((c[0] + 28, int(c[1] * 0.70), c[2] + 22))
+    return (*c, 255)
 
 
-def h01(x,y,s=0):
-    n=(x*374761393+y*668265263+s*1442695041)&0xffffffff
-    n=(n^(n>>13))*1274126177&0xffffffff
-    return ((n^(n>>16))&0xffffffff)/4294967295.0
+def draw_runes(img: Image, ox: int, oy: int, color, glow=False) -> None:
+    rng = random.Random(9001 + ox + oy)
+    for i in range(18):
+        cx = ox + 20 + rng.randrange(0, 216)
+        cy = oy + 18 + rng.randrange(0, 218)
+        size = rng.randrange(7, 18)
+        kind = i % 4
+        if kind == 0:
+            img.line(cx, cy - size, cx, cy + size, color, 1 if not glow else 3)
+            img.line(cx - size // 2, cy, cx + size // 2, cy, color, 1 if not glow else 3)
+        elif kind == 1:
+            img.line(cx - size, cy + size, cx, cy - size, color, 1 if not glow else 3)
+            img.line(cx, cy - size, cx + size, cy + size, color, 1 if not glow else 3)
+        elif kind == 2:
+            img.circle(cx, cy, size // 2, color, fill=False)
+            img.line(cx, cy - size, cx, cy + size, color, 1 if not glow else 2)
+        else:
+            img.line(cx - size, cy, cx + size, cy, color, 1 if not glow else 3)
+            img.line(cx - size // 2, cy - size, cx + size // 2, cy + size, color, 1 if not glow else 3)
 
 
-def noise(x,y,s=0):
-    x0=math.floor(x); y0=math.floor(y); fx=x-x0; fy=y-y0
-    sx=fx*fx*(3-2*fx); sy=fy*fy*(3-2*fy)
-    a=h01(x0,y0,s); b=h01(x0+1,y0,s); c=h01(x0,y0+1,s); d=h01(x0+1,y0+1,s)
-    return (a+(b-a)*sx)*(1-sy)+(c+(d-c)*sx)*sy
+def generate_textures(enraged=False, glow=False) -> Image:
+    img = Image(ATLAS, ATLAS, (0, 0, 0, 0 if glow else 255))
+    rng = random.Random(424242 + (17 if enraged else 0) + (99 if glow else 0))
+    for mat, (tx, ty) in MATERIALS.items():
+        ox, oy = tx * TILE, ty * TILE
+        if glow:
+            base = (0, 0, 0, 0)
+            img.rect(ox, oy, ox + TILE, oy + TILE, base)
+            if mat in {"EYE", "RUNE", "BLOOD_RUNE"}:
+                color = (255, 70, 15, 230) if not enraged else (255, 24, 95, 240)
+                for y in range(oy, oy + TILE):
+                    for x in range(ox, ox + TILE):
+                        u = (x - ox - 128) / 128
+                        v = (y - oy - 128) / 128
+                        radial = max(0.0, 1.0 - math.sqrt(u * u + v * v))
+                        pulse = 0.35 + 0.65 * radial
+                        if mat == "EYE":
+                            img.set(x, y, (255, int(90 + 130 * pulse), int(18 + 70 * pulse), int(120 + 110 * pulse)))
+                        else:
+                            if ((x - ox) // 9 + (y - oy) // 7) % 5 == 0:
+                                img.set(x, y, color)
+                draw_runes(img, ox, oy, (255, 180 if not enraged else 80, 50 if not enraged else 160, 255), glow=True)
+            continue
+        for y in range(oy, oy + TILE):
+            for x in range(ox, ox + TILE):
+                img.set(x, y, shade_material(mat, x, y, rng, enraged=enraged))
+        # Tile-specific overlays.
+        if mat in {"DARK_STEEL", "STEEL", "BLADE"}:
+            for _ in range(75):
+                x = ox + rng.randrange(8, TILE - 8)
+                y = oy + rng.randrange(8, TILE - 8)
+                length = rng.randrange(8, 32)
+                img.line(x, y, x + rng.randrange(-length, length), y + rng.randrange(-length // 3, length // 3 + 1), (210, 220, 228, 120), 1)
+            for i in range(0, TILE, 32):
+                img.line(ox + i, oy, ox + i - 40, oy + TILE, (255, 255, 255, 38), 1)
+        if mat == "BRONZE":
+            for _ in range(42):
+                img.circle(ox + rng.randrange(12, 244), oy + rng.randrange(12, 244), rng.randrange(2, 5), (255, 206, 99, 255), fill=True)
+        if mat == "CHAIN":
+            for y in range(oy + 8, oy + TILE - 8, 16):
+                for x in range(ox + 8, ox + TILE - 8, 16):
+                    img.circle(x, y, 5, (176, 185, 195, 255), fill=False)
+        if mat in {"RUNE", "BLOOD_RUNE"}:
+            draw_runes(img, ox, oy, (255, 205, 70, 255) if not enraged else (255, 90, 155, 255))
+        if mat == "EYE":
+            img.circle(ox + 128, oy + 128, 84, (255, 115, 16, 255), fill=True)
+            img.circle(ox + 128, oy + 128, 52, (255, 210, 58, 255), fill=True)
+            img.circle(ox + 128, oy + 128, 16, (0, 0, 0, 255), fill=True)
+            img.line(ox + 128, oy + 45, ox + 128, oy + 211, (12, 8, 8, 255), 5)
+        if mat == "CLOTH":
+            for _ in range(18):
+                x = ox + rng.randrange(0, TILE)
+                img.line(x, oy, x - rng.randrange(-28, 29), oy + TILE, (22, 0, 4, 90), 1)
+    return img
 
 
-def fbm(x,y,s=0):
-    total=0; amp=.55; freq=1; norm=0
-    for i in range(5): total+=noise(x*freq,y*freq,s+i*97)*amp; norm+=amp; amp*=.5; freq*=2.03
-    return total/norm
+def write_textures() -> None:
+    TEX_DIR.mkdir(parents=True, exist_ok=True)
+    outputs = [
+        ("cyclops_knight.png", generate_textures(False, False)),
+        ("cyclops_knight_glowmask.png", generate_textures(False, True)),
+        ("cyclops_knight_enraged.png", generate_textures(True, False)),
+        ("cyclops_knight_enraged_glowmask.png", generate_textures(True, True)),
+    ]
+    for name, img in outputs:
+        img.save_png(TEX_DIR / name)
+    mcmeta = {"texture": {"blur": True, "clamp": False}}
+    for name in ("cyclops_knight.png.mcmeta", "cyclops_knight_enraged.png.mcmeta"):
+        (TEX_DIR / name).write_text(json.dumps(mcmeta, indent=2) + "\n", encoding="utf-8")
 
 
-def mix(a,b,t): return tuple(a[i]+(b[i]-a[i])*max(0,min(1,t)) for i in range(3))
-
-PALETTES={
- "DARK_STEEL":((18,20,27),(66,71,84),(7,8,12)), "STEEL":((61,66,78),(151,159,177),(25,28,36)),
- "BRONZE":((105,65,22),(224,169,70),(49,26,8)), "CHAIN":((39,43,52),(127,134,149),(16,18,23)),
- "LEATHER":((58,29,18),(128,75,43),(25,12,8)), "CLOTH":((55,4,14),(139,20,39),(22,1,6)),
- "FLESH":((66,68,76),(144,142,151),(35,36,42)), "HORN":((78,67,52),(214,199,165),(35,28,21)),
- "BLADE":((61,72,91),(215,227,241),(22,28,39)), "EYE":((115,17,2),(255,205,79),(38,2,0)),
- "RUNE":((89,12,2),(255,171,43),(25,1,0)), "BLACK":((4,4,7),(18,16,21),(0,0,0)),
-}
-
-
-def texture_set(enraged=False):
-    cv=Canvas(ATLAS,ATLAS); glow=Canvas(ATLAS,ATLAS)
-    for mat,(tx,ty) in MATERIALS.items():
-        base,light,dark=PALETTES[mat]
-        x0=tx*TILE; y0=ty*TILE
-        for py in range(TILE):
-            for px in range(TILE):
-                x=x0+px; y=y0+py
-                n=fbm(px*.027,py*.027,stable_hash(mat)&65535)
-                grain=h01(px,py,71)-.5
-                edge=min(px,py,TILE-1-px,TILE-1-py)
-                t=.22+.63*n+.07*grain
-                col=mix(dark,light,t)
-                if mat in ("DARK_STEEL","STEEL","BLADE","BRONZE"):
-                    brush=math.sin((px*.73+noise(px*.06,py*.03,9)*14))*0.045
-                    col=mix(dark,light,t+brush)
-                    if (px+2*py)%97==0 or (2*px+py)%173==0: col=mix(col,light,.38)
-                    if py%64 in (0,1) or px%64 in (0,1): col=mix(col,light,.22)
-                elif mat=="CHAIN":
-                    ring=((px%12-6)**2+(py%12-6)**2)
-                    col=mix(dark,light,.82 if 12<ring<29 else .2+n*.25)
-                elif mat=="LEATHER":
-                    col=mix(dark,light,.3+n*.45+math.sin(py*.5)*.04)
-                    if px%48 in (0,1): col=mix(col,(205,142,77),.35)
-                elif mat=="CLOTH":
-                    weave=((px%4==0)+(py%4==0))*.08
-                    fold=(math.sin(px*.09+noise(px*.02,py*.02,3)*5)+1)*.09
-                    col=mix(dark,light,.23+n*.42+weave+fold)
-                elif mat=="FLESH":
-                    col=mix(dark,light,.28+n*.5)
-                    if h01(px,py,91)>.985: col=mix(col,(35,28,32),.7)
-                elif mat=="HORN":
-                    bands=(math.sin(py*.18+noise(px*.04,py*.03,4)*3)+1)*.14
-                    col=mix(dark,light,.24+n*.38+bands)
-                elif mat=="EYE":
-                    dx=(px-128)/128; dy=(py-128)/100; rr=math.sqrt(dx*dx+dy*dy)
-                    col=mix(dark,light,max(0,1-rr)**1.8)
-                    if abs(dx)<.11 and rr<.83: col=mix((8,0,0),col,.12)
-                elif mat=="RUNE":
-                    lines=(abs(math.sin(px*.105)+math.sin(py*.137))<.12 or abs(math.sin((px+py)*.083))<.055)
-                    col=mix(dark,light,.9 if lines else .18+n*.2)
-                if enraged and mat in ("DARK_STEEL","STEEL","BRONZE","CHAIN","BLADE"):
-                    crack=abs(fbm(px*.035,py*.035,777)-.5)<.018
-                    col=mix(col,(255,35,8),.8 if crack else .12)
-                    if crack: glow.put(x,y,(255,70,15),255)
-                if edge<2: col=mix(col,light,.35)
-                cv.put(x,y,col,255)
-                if mat in ("EYE","RUNE"):
-                    g=(255,45,10) if enraged else (255,116,24)
-                    glow.put(x,y,mix(g,(255,230,150),max(0,min(1,(sum(col)/3-70)/160))),255)
-    return cv,glow
+def validate(geo: dict, animations: dict, expected_bones: int, expected_cubes: int) -> None:
+    geometry = geo["minecraft:geometry"][0]
+    bones = geometry["bones"]
+    bone_names = {bone["name"] for bone in bones}
+    assert len(bone_names) == len(bones), "Duplicate bone name in geometry"
+    assert len(bones) == expected_bones
+    assert sum(len(b.get("cubes", [])) for b in bones) == expected_cubes
+    assert expected_cubes >= 450, f"Model lost detail: only {expected_cubes} cubes"
+    for bone in bones:
+        parent = bone.get("parent")
+        assert parent is None or parent in bone_names, f"Missing parent {parent} for {bone['name']}"
+    required = {
+        "animation.cyclops_knight.idle",
+        "animation.cyclops_knight.walk",
+        "animation.cyclops_knight.attack_swing",
+        "animation.cyclops_knight.attack_slam",
+        "animation.cyclops_knight.roar",
+        "animation.cyclops_knight.phase_transition",
+        "animation.cyclops_knight.cinematic_spawn",
+        "animation.cyclops_knight.death",
+    }
+    assert required <= set(animations["animations"]), sorted(required - set(animations["animations"]))
+    missing = sorted({
+        bone_name
+        for animation in animations["animations"].values()
+        for bone_name in animation.get("bones", {})
+        if bone_name not in bone_names
+    })
+    assert not missing, f"Animations reference missing bones: {missing}"
+    for name in (
+        "cyclops_knight.png",
+        "cyclops_knight_glowmask.png",
+        "cyclops_knight_enraged.png",
+        "cyclops_knight_enraged_glowmask.png",
+    ):
+        data = (TEX_DIR / name).read_bytes()
+        assert data[:8] == bytes([137, 80, 78, 71, 13, 10, 26, 10]), name
+        assert struct.unpack(">II", data[16:24]) == (ATLAS, ATLAS), name
 
 
-def validate(geo,animations):
-    bones=geo["minecraft:geometry"][0]["bones"]
-    names={b["name"] for b in bones}
-    assert len(names)==len(bones),"Duplicate bone name"
-    for b in bones:
-        if "parent" in b: assert b["parent"] in names,f"Missing parent {b['parent']}"
-        for c in b.get("cubes",[]):
-            assert all(v>0 for v in c["size"]),f"Non-positive cube in {b['name']}"
-            assert 0<=c["uv"][0]<ATLAS and 0<=c["uv"][1]<ATLAS
-    for aname,a in animations["animations"].items():
-        unknown=set(a.get("bones",{}))-names
-        assert not unknown,f"{aname}: unknown bones {sorted(unknown)}"
-    required={"animation.cyclops_knight.idle","animation.cyclops_knight.walk","animation.cyclops_knight.attack_swing","animation.cyclops_knight.attack_slam","animation.cyclops_knight.roar","animation.cyclops_knight.cinematic_spawn","animation.cyclops_knight.death"}
-    assert required<=set(animations["animations"])
+def main() -> None:
+    GEO_OUT.parent.mkdir(parents=True, exist_ok=True)
+    ANIM_OUT.parent.mkdir(parents=True, exist_ok=True)
+    REPORT_OUT.parent.mkdir(parents=True, exist_ok=True)
+
+    geo, bone_count, cube_count = build_model()
+    animations = build_animations()
+    GEO_OUT.write_text(json.dumps(geo, indent=2) + "\n", encoding="utf-8")
+    ANIM_OUT.write_text(json.dumps(animations, indent=2) + "\n", encoding="utf-8")
+    write_textures()
+    validate(geo, animations, bone_count, cube_count)
+
+    report = {
+        "asset": "Cyclops Knight boss",
+        "minecraft": "1.21.1",
+        "loader": "NeoForge",
+        "animation_runtime": "GeckoLib",
+        "bones": bone_count,
+        "cubes": cube_count,
+        "texture_size": [ATLAS, ATLAS],
+        "textures": 4,
+        "animations": len(animations["animations"]),
+        "design_notes": [
+            "Layered rotated armour plates instead of a single block body.",
+            "Faceted helmet, segmented horns, one glowing eye, tattered cloth and rune blade.",
+            "High-resolution mathematical material atlas: brushed steel, bronze, chainmail, horn, flesh, cloth, eye and runes.",
+            "Glow masks isolate the eye and runes for GeckoLib AutoGlowingGeoLayer.",
+        ],
+    }
+    REPORT_OUT.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(f"Generated Cyclops Knight: {bone_count} bones, {cube_count} cubes, {len(animations['animations'])} animations, 4 textures.")
 
 
-def main():
-    geo,builder=build_model(); animations=build_animations(); validate(geo,animations)
-    GEO_OUT.parent.mkdir(parents=True,exist_ok=True); ANIM_OUT.parent.mkdir(parents=True,exist_ok=True); TEX_OUT.mkdir(parents=True,exist_ok=True); REPORT_OUT.parent.mkdir(parents=True,exist_ok=True)
-    GEO_OUT.write_text(json.dumps(geo,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
-    ANIM_OUT.write_text(json.dumps(animations,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
-    for enraged,stem in ((False,"cyclops_knight"),(True,"cyclops_knight_enraged")):
-        cv,glow=texture_set(enraged)
-        write_png(TEX_OUT/f"{stem}.png",cv); write_png(TEX_OUT/f"{stem}_glowmask.png",glow)
-    report={"generator":"tools/generate_cyclops_assets.py","deterministic":True,"atlas":[ATLAS,ATLAS],"bones":len(builder.bones),"cubes":builder.cube_count,"animations":len(animations["animations"]),"materials":list(MATERIALS),"textures":["cyclops_knight.png","cyclops_knight_glowmask.png","cyclops_knight_enraged.png","cyclops_knight_enraged_glowmask.png"]}
-    REPORT_OUT.write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
-    print(json.dumps(report,indent=2))
-
-if __name__=="__main__": main()
+if __name__ == "__main__":
+    main()
