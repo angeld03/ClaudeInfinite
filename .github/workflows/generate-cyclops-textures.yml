@@ -22,7 +22,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Patch generator validation guard
-        shell: python
+        shell: python {0}
         run: |
           from pathlib import Path
           p = Path('tools/generate_cyclops_assets.py')
@@ -32,7 +32,7 @@ jobs:
       - name: Generate model, animation and 1024px texture set
         run: python tools/generate_cyclops_assets.py
       - name: Validate JSON and PNG outputs
-        shell: python
+        shell: python {0}
         run: |
           import json, struct
           from pathlib import Path
