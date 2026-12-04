@@ -21,6 +21,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Patch generator validation guard
+        shell: python
+        run: |
+          from pathlib import Path
+          p = Path('tools/generate_cyclops_assets.py')
+          text = p.read_text(encoding='utf-8')
+          text = text.replace('assert required<=set(animations)', 'assert required<=set(animations["animations"])')
+          p.write_text(text, encoding='utf-8')
       - name: Generate model, animation and 1024px texture set
         run: python tools/generate_cyclops_assets.py
       - name: Validate JSON and PNG outputs
@@ -42,6 +50,7 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add tools/generate_cyclops_assets.py
           git add src/main/resources/assets/claudeinfinite/geo/cyclops_knight.geo.json
           git add src/main/resources/assets/claudeinfinite/animations/cyclops_knight.animation.json
           git add src/main/resources/assets/claudeinfinite/textures/entity/*.png
