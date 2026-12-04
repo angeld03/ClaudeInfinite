@@ -21,16 +21,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: feature/cyclops-knight-boss
-          fetch-depth: 0
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
+      - name: Clone repository branch without third-party actions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git clone --branch feature/cyclops-knight-boss --single-branch "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
+          git status --short
+          python3 --version
       - name: Generate and validate model, animations and texture set
-        run: python tools/test_asset_generator.py
+        run: python3 tools/test_asset_generator.py
       - name: Commit generated assets
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
@@ -43,5 +45,5 @@ jobs:
             echo 'Assets already match the generator.'
           else
             git commit -m 'assets(boss): regenerate Cyclops Knight visual assets'
-            git push origin HEAD:feature/cyclops-knight-boss
+            git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:feature/cyclops-knight-boss
           fi
