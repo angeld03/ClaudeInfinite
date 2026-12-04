@@ -1,12 +1,10 @@
-name: Generate Cyclops Knight textures
+name: Generate Cyclops Knight assets
 
 on:
   push:
-    branches:
-      - feature/cyclops-knight-boss
+    branches: [feature/cyclops-knight-boss]
     paths:
-      - 'tools/generate_textures.py'
-      - 'src/main/resources/assets/claudeinfinite/geo/cyclops_knight.geo.json'
+      - 'tools/generate_cyclops_assets.py'
       - '.github/workflows/generate-cyclops-textures.yml'
   workflow_dispatch:
 
@@ -17,48 +15,40 @@ jobs:
   generate:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout branch
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           ref: feature/cyclops-knight-boss
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-
-      - name: Generate 256x256 RGBA textures
-        run: python tools/generate_textures.py --size 256 --seed 20261203
-
-      - name: Validate generated PNGs
+      - name: Generate model, animation and 1024px texture set
+        run: python tools/generate_cyclops_assets.py
+      - name: Validate JSON and PNG outputs
         shell: python
         run: |
-          import struct
+          import json, struct
           from pathlib import Path
-
-          root = Path('src/main/resources/assets/claudeinfinite/textures/entity')
-          names = [
-              'cyclops_knight.png',
-              'cyclops_knight_glowmask.png',
-              'cyclops_knight_enraged.png',
-              'cyclops_knight_enraged_glowmask.png',
-          ]
-          for name in names:
-              data = (root / name).read_bytes()
-              assert data[:8] == b'\x89PNG\r\n\x1a\n', f'{name}: firma PNG inválida'
-              width, height = struct.unpack('>II', data[16:24])
-              assert (width, height) == (256, 256), f'{name}: {width}x{height}'
-              assert len(data) > 1024, f'{name}: sospechosamente pequeño'
-              print(f'{name}: {width}x{height}, {len(data):,} bytes')
-
+          root=Path('src/main/resources/assets/claudeinfinite')
+          geo=json.loads((root/'geo/cyclops_knight.geo.json').read_text())
+          ani=json.loads((root/'animations/cyclops_knight.animation.json').read_text())
+          assert geo['minecraft:geometry'][0]['description']['texture_width']==1024
+          assert len(ani['animations']) >= 8
+          for name in ('cyclops_knight.png','cyclops_knight_glowmask.png','cyclops_knight_enraged.png','cyclops_knight_enraged_glowmask.png'):
+              data=(root/'textures/entity'/name).read_bytes()
+              assert data[:8]==b'\x89PNG\r\n\x1a\n'
+              assert struct.unpack('>II',data[16:24])==(1024,1024)
+              print(name,len(data))
       - name: Commit generated assets
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add src/main/resources/assets/claudeinfinite/geo/cyclops_knight.geo.json
+          git add src/main/resources/assets/claudeinfinite/animations/cyclops_knight.animation.json
           git add src/main/resources/assets/claudeinfinite/textures/entity/*.png
+          git add docs/cyclops_knight_asset_report.json
           if git diff --cached --quiet; then
-            echo "Textures already match the generator."
+            echo 'Assets already match generator.'
           else
-            git commit -m "assets: add generated Cyclops Knight texture set"
+            git commit -m 'assets(boss): regenerate detailed Cyclops Knight model, animations and textures'
             git push
           fi
